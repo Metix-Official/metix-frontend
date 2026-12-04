@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { MobileBottomNav, hasMobileBottomNav } from './MobileBottomNav';
 import { getStoredToken, getStoredUser, fetchUserProfile, UserProfile } from '@/lib/api';
 import { canAccessRoute, getDefaultRoleDashboard, getUserRole } from '@/lib/roles';
 import { useRouter, usePathname, notFound } from 'next/navigation';
@@ -105,6 +106,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     notFound();
   }
 
+  const showMobileBottomNav = hasMobileBottomNav(user);
+
   return (
     <div className="min-h-screen bg-slate-50/70 text-slate-900 font-sans antialiased selection:bg-blue-500 selection:text-white flex">
       {/* Sidebar Component */}
@@ -125,10 +128,13 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
         />
 
         {/* Main Content Body */}
-        <main className="flex-1 p-3.5 sm:p-5 lg:p-6 max-w-7xl w-full mx-auto space-y-5">
+        <main className={`flex-1 p-3.5 sm:p-5 lg:p-6 max-w-7xl w-full mx-auto space-y-5 ${showMobileBottomNav ? 'pb-24 lg:pb-6' : ''}`}>
           {children}
         </main>
       </div>
+
+      {/* Mobile Android-style Bottom Navigation Bar (Buyer & Owner) */}
+      <MobileBottomNav user={user} />
     </div>
   );
 };

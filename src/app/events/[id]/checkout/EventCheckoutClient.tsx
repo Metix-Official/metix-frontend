@@ -29,6 +29,7 @@ import {
   Check,
   ChevronRight,
   ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   Copy,
@@ -282,6 +283,10 @@ export default function EventCheckoutClient() {
   const [completedOrder, setCompletedOrder] = useState<any | null>(null);
   const [isRetryingPayment, setIsRetryingPayment] = useState(false);
 
+  // Mobile Bottom Checkout Sheet State
+  const [isMobileTicketTrayOpen, setIsMobileTicketTrayOpen] = useState(true);
+  const [isMobileFeeSummaryOpen, setIsMobileFeeSummaryOpen] = useState(false);
+
   // Load Event Detail & User Profile
   useEffect(() => {
     const rawId = params?.id;
@@ -389,6 +394,19 @@ export default function EventCheckoutClient() {
   const totalTicketCount = React.useMemo(() => {
     return selectedTickets.reduce((sum, item) => sum + item.quantity, 0);
   }, [selectedTickets]);
+
+  // Tiket yang tersedia untuk di-checkout (hanya tiket belum Sold Out, aktif, dan sedang dijual)
+  const availableCheckoutTickets = React.useMemo(() => {
+    return (event?.ticket_types || [])
+      .filter((t) => {
+        if ((t.status || 'ACTIVE').toUpperCase() === 'INACTIVE') return false;
+        if (isTicketTypeSoldOut(t)) return false;
+        const sched = getTicketTypeScheduleState(t);
+        if (sched.isExpired || sched.isUpcoming) return false;
+        return true;
+      })
+      .sort((a, b) => Number(a.price) - Number(b.price));
+  }, [event]);
 
   // Synchronize Holders List & Per-holder Same-As-Buyer Flags
   useEffect(() => {
@@ -979,8 +997,8 @@ export default function EventCheckoutClient() {
         )}
       </header>
 
-      {/* STEPPER TIMELINE HEADER (1 -> 2 -> 3) - CLEAN WHITE & BLUE THEME */}
-      <div className="max-w-4xl mx-auto px-4 sm:px-8 pt-8 pb-4">
+      {/* STEPPER TIMELINE HEADER (1 -> 2 -> 3) - DESKTOP ONLY (Mobile uses integrated Bottom Card) */}
+      <div className="hidden sm:block max-w-4xl mx-auto px-4 sm:px-8 pt-8 pb-4">
         <div className="bg-white rounded-3xl p-4 sm:p-6 border border-slate-200/90 shadow-sm space-y-4">
           {/* Stepper Progress Bar Lines & Nodes */}
           <div className="grid grid-cols-3 gap-1.5 sm:gap-3 relative">
@@ -1032,19 +1050,31 @@ export default function EventCheckoutClient() {
       </div>
 
       {/* MAIN CHECKOUT CONTAINER CONTENT */}
-      <main className="max-w-4xl mx-auto px-4 sm:px-8 pb-20 space-y-6">
+      <main
+        className={`max-w-4xl mx-auto px-3.5 sm:px-8 pt-4 sm:pt-0 space-y-4 sm:space-y-6 ${
+          currentStep === 1
+            ? isMobileTicketTrayOpen
+              ? 'pb-[425px] sm:pb-20'
+              : 'pb-[240px] sm:pb-20'
+            : currentStep === 2
+              ? isMobileFeeSummaryOpen
+                ? 'pb-[320px] sm:pb-20'
+                : 'pb-[205px] sm:pb-20'
+              : 'pb-[205px] sm:pb-20'
+        }`}
+      >
 
         {/* ================= TAHAP 1: PILIH TIKET & DATA PEMESAN ================= */}
         {currentStep === 1 && (
-          <div className="space-y-6 animate-in fade-in-0">
+          <div className="space-y-4 sm:space-y-6 animate-in fade-in-0">
             {/* Event Summary Card */}
-            <div className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-slate-200/90 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
               <div className="space-y-1">
-                <span className="px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-black uppercase tracking-wider">
+                <span className="px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-black uppercase tracking-wider">
                   {event.category || 'Music Concert'}
                 </span>
-                <h2 className="text-2xl font-black text-slate-900 tracking-tight">{event.title}</h2>
-                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 font-semibold pt-1">
+                <h2 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight">{event.title}</h2>
+                <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-[11px] sm:text-xs text-slate-600 font-semibold pt-0.5">
                   <span className="flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-blue-600" />
                     {event.start_at ? new Date(event.start_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Tanggal Acara'}
@@ -1057,8 +1087,8 @@ export default function EventCheckoutClient() {
               </div>
             </div>
 
-            {/* Step 1 Block: Kategori Tiket & Jumlah */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-xs space-y-4">
+            {/* Step 1 Block: Kategori Tiket & Jumlah (Desktop View - Mobile picks directly in Bottom Card) */}
+            <div className="hidden sm:block bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-xs space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
                   <Ticket className="w-5 h-5 text-blue-600" /> 1. Kategori & Jumlah Tiket
@@ -1070,34 +1100,35 @@ export default function EventCheckoutClient() {
 
               <div className="space-y-6">
                 {(() => {
-                  // Filter out INACTIVE tickets
-                  const activeOrSoldOutTickets = (event.ticket_types || []).filter(
-                    (t) => (t.status || 'ACTIVE').toUpperCase() !== 'INACTIVE'
-                  );
+                  // Filter out INACTIVE, Sold Out, and expired tickets
+                  const availableTickets = (event.ticket_types || []).filter((t) => {
+                    if ((t.status || 'ACTIVE').toUpperCase() === 'INACTIVE') return false;
+                    if (isTicketTypeSoldOut(t)) return false;
+                    const sched = getTicketTypeScheduleState(t);
+                    if (sched.isExpired) return false;
+                    return true;
+                  });
 
-                  if (activeOrSoldOutTickets.length === 0) {
+                  if (availableTickets.length === 0) {
                     return (
                       <p className="text-xs text-slate-400 italic py-2">
-                        Tidak ada kategori tiket yang aktif saat ini.
+                        Semua kategori tiket saat ini telah habis terjual (Sold Out).
                       </p>
                     );
                   }
 
                   // Helper prioritas tiket:
                   // 0 = Tersedia (Active & belum habis) -> Paling atas
-                  // 1 = Segera Dibuka (Upcoming)         -> Tengah
-                  // 2 = Sold Out / Berakhir              -> Paling bawah
-                  const getTicketPriority = (t: (typeof activeOrSoldOutTickets)[number]): number => {
-                    const soldOut = isTicketTypeSoldOut(t);
+                  // 1 = Segera Dibuka (Upcoming)         -> Bawah
+                  const getTicketPriority = (t: (typeof availableTickets)[number]): number => {
                     const sched = getTicketTypeScheduleState(t);
-                    if (!soldOut && !sched.isUpcoming && !sched.isExpired) return 0;
-                    if (!soldOut && sched.isUpcoming) return 1;
-                    return 2;
+                    if (!sched.isUpcoming) return 0;
+                    return 1;
                   };
 
                   // Group by category (e.g., Early Bird, Pre-Sale 1, Festival, etc.)
-                  const grouped: Record<string, typeof activeOrSoldOutTickets> = {};
-                  activeOrSoldOutTickets.forEach((t) => {
+                  const grouped: Record<string, typeof availableTickets> = {};
+                  availableTickets.forEach((t) => {
                     const cat = t.category?.trim() || 'Tiket Event';
                     if (!grouped[cat]) grouped[cat] = [];
                     grouped[cat].push(t);
@@ -1265,7 +1296,7 @@ export default function EventCheckoutClient() {
             </div>
 
             {/* Step 2 Block: Data Pemesan */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-xs space-y-4">
+            <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 border border-slate-200/90 shadow-xs space-y-3 sm:space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
                   <User className="w-5 h-5 text-blue-600" /> 2. Data Pemesan Tiket
@@ -1514,7 +1545,7 @@ export default function EventCheckoutClient() {
             </div>
 
             {/* Step 3 Block: Data Pemegang Tiket */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-xs space-y-4">
+            <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 border border-slate-200/90 shadow-xs space-y-3 sm:space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
                   <ShieldCheck className="w-5 h-5 text-blue-600" /> 3. Data Pemegang Tiket ({ticketHolders.length} Tiket)
@@ -1688,7 +1719,7 @@ export default function EventCheckoutClient() {
             </div>
 
             {/* Step 4 Block: Voucher Promo & Referral */}
-            <div className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-4">
+            <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-slate-200/90 shadow-xs space-y-3 sm:space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
                   <Tag className="w-4 h-4 text-blue-600" /> Kode Promo & Diskon (Opsional)
@@ -1860,76 +1891,14 @@ export default function EventCheckoutClient() {
               </button>
             </div>
 
-            {/* Step 5 Block: FIXED Bottom Dock (Mobile View Only - Full Width Edge-to-Edge Bar) */}
-            <div className="sm:hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-slate-200/90 shadow-[0_-8px_30px_rgb(0,0,0,0.15)] p-4 space-y-3">
-              <div className="flex items-center gap-2 text-[11px] text-slate-700 font-medium">
-                <input
-                  type="checkbox"
-                  id="terms-checkbox-mobile"
-                  checked={isAgreedTerms}
-                  onChange={(e) => setIsAgreedTerms(e.target.checked)}
-                  className="w-4 h-4 accent-blue-600 rounded cursor-pointer shrink-0"
-                />
-                <label htmlFor="terms-checkbox-mobile" className="cursor-pointer select-none">
-                  Saya menyetujui <Link href="/terms" target="_blank" className="font-extrabold text-blue-600 underline">Ketentuan Layanan</Link> & <Link href="/privacy" target="_blank" className="font-extrabold text-blue-600 underline">Kebijakan Privasi Metix</Link>.
-                </label>
-              </div>
-
-              {!isStep1Valid && (
-                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold flex items-center gap-1.5">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-                  <span className="truncate">
-                    {totalTicketCount === 0
-                      ? 'Pilih minimal 1 tiket terlebih dahulu.'
-                      : !isAgreedTerms
-                        ? 'Centang persetujuan Ketentuan Layanan di atas.'
-                        : !isBuyerNikValid
-                          ? `Nomor ${buyerIdentityType === 'PASSPORT' ? 'Passport pemesan min. 6 karakter' : 'NIK KTP pemesan harus tepat 16 digit angka'}.`
-                          : !isBuyerPhoneValid
-                            ? 'Nomor WhatsApp pemesan harus valid (10-13 digit angka).'
-                            : !isHoldersValid
-                              ? 'Lengkapi data pemegang tiket (KTP/Passport & WA valid).'
-                              : 'Lengkapi seluruh field identitas pemesan.'}
-                  </span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between gap-3 pt-0.5">
-                <div className="flex flex-col shrink-0">
-                  <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
-                    SUBTOTAL
-                  </span>
-                  <span className="text-base font-black text-blue-700 tracking-tight">
-                    Rp {finalGrandTotal.toLocaleString('id-ID')}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isStep1Valid) {
-                      setCurrentStep(2);
-                      if (typeof window !== 'undefined') {
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }
-                    }
-                  }}
-                  disabled={!isStep1Valid}
-                  className="py-3 px-5 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black text-xs shadow-lg shadow-blue-600/30 transition-all flex items-center gap-2 cursor-pointer"
-                >
-                  <span>Pilih Metode</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
           </div>
         )}
 
         {/* ================= TAHAP 2: PILIH METODE PEMBAYARAN & KONFIRMASI ================= */}
         {currentStep === 2 && (
-          <div className="space-y-6 animate-in fade-in-0">
+          <div className="space-y-4 sm:space-y-6 animate-in fade-in-0">
             {/* Recommendation Hero QRIS Card */}
-            <div className="bg-white rounded-3xl p-5 sm:p-8 border border-slate-200/90 shadow-xs space-y-4">
+            <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 border border-slate-200/90 shadow-xs space-y-3 sm:space-y-4">
               <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
                   <QrCode className="w-5 h-5 text-blue-600 shrink-0" /> Pilih Metode Pembayaran
@@ -1946,7 +1915,10 @@ export default function EventCheckoutClient() {
                 const qrisFee = totalPrice > 0 ? Math.floor(totalPrice * qrisRate) : 0;
                 return (
                   <div
-                    onClick={() => setSelectedPaymentCategory('QRIS')}
+                    onClick={() => {
+                      setSelectedPaymentCategory('QRIS');
+                      setActiveCategoryTab('QRIS');
+                    }}
                     className={`relative rounded-3xl p-4 sm:p-5 transition-all duration-300 cursor-pointer overflow-hidden border ${isQris
                       ? 'bg-gradient-to-br from-blue-700 via-blue-800 to-indigo-900 border-amber-400 text-white shadow-xl shadow-blue-700/20 ring-2 ring-amber-400/50'
                       : 'bg-slate-900 text-white hover:border-amber-400/50'
@@ -1997,30 +1969,44 @@ export default function EventCheckoutClient() {
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveCategoryTab('VA');
-                        if (!selectedPaymentCategory.startsWith('VIRTUAL_ACCOUNT_')) {
-                          setSelectedPaymentCategory('VIRTUAL_ACCOUNT_BCA');
+                        const isCurrentlyOpen = activeCategoryTab === 'VA';
+                        if (isCurrentlyOpen) {
+                          setActiveCategoryTab('');
+                        } else {
+                          setActiveCategoryTab('VA');
+                          if (!selectedPaymentCategory.startsWith('VIRTUAL_ACCOUNT_')) {
+                            setSelectedPaymentCategory('VIRTUAL_ACCOUNT_BNI');
+                          }
                         }
                       }}
-                      className={`w-full p-3.5 text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${selectedPaymentCategory.startsWith('VIRTUAL_ACCOUNT_') || activeCategoryTab === 'VA'
+                      className={`w-full p-3.5 text-left flex items-center justify-between gap-2.5 transition-all cursor-pointer ${selectedPaymentCategory.startsWith('VIRTUAL_ACCOUNT_') || activeCategoryTab === 'VA'
                         ? 'bg-blue-50/80 border-blue-600 font-extrabold text-blue-950'
                         : 'hover:bg-slate-50 text-slate-800'
                         }`}
                     >
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
                         <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${selectedPaymentCategory.startsWith('VIRTUAL_ACCOUNT_') ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600'}`}>
                           <Building2 className="w-4.5 h-4.5" />
                         </div>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <span className="font-extrabold text-xs text-slate-900 block">Virtual Account / Transfer Bank</span>
                           <span className="text-[10px] text-slate-500 font-bold block truncate">BNI, BRI, BTN, Permata, BSI, CIMB, Danamon, Maybank, Neo, Sinarmas</span>
                         </div>
                       </div>
-                      <ChevronDown className={`w-4 h-4 transition-transform shrink-0 ${selectedPaymentCategory.startsWith('VIRTUAL_ACCOUNT_') ? 'rotate-180 text-blue-600' : 'text-slate-400'}`} />
+                      <div
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${activeCategoryTab === 'VA' || selectedPaymentCategory.startsWith('VIRTUAL_ACCOUNT_')
+                          ? 'bg-blue-100 text-blue-700'
+                          : 'bg-slate-100 text-slate-600'
+                          }`}
+                      >
+                        <ChevronRight
+                          className={`w-4 h-4 transition-transform duration-200 ${activeCategoryTab === 'VA' ? 'rotate-90' : ''}`}
+                        />
+                      </div>
                     </button>
 
-                    {(selectedPaymentCategory.startsWith('VIRTUAL_ACCOUNT_') || activeCategoryTab === 'VA') && (
-                      <div className="p-3 bg-slate-50/90 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-2 animate-in fade-in-0">
+                    {activeCategoryTab === 'VA' && (
+                      <div className="p-2.5 sm:p-3 bg-slate-50/90 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[164px] sm:max-h-none overflow-y-auto animate-in fade-in-0">
                         {[
                           // { id: 'VIRTUAL_ACCOUNT_BCA', name: 'BCA VA' },
                           // { id: 'VIRTUAL_ACCOUNT_MANDIRI', name: 'Mandiri VA' },
@@ -2247,8 +2233,8 @@ export default function EventCheckoutClient() {
               </div>
             </div>
 
-            {/* Rincian Tagihan Breakdown Card */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-xs space-y-4">
+            {/* Rincian Tagihan Breakdown Card (Desktop) */}
+            <div className="hidden sm:block bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-xs space-y-4">
               <h3 className="text-base font-black text-slate-900 border-b border-slate-100 pb-3">
                 Rincian Pembayaran
               </h3>
@@ -2334,81 +2320,43 @@ export default function EventCheckoutClient() {
                   )}
                 </button>
               </div>
-
-              {/* Step 2 Mobile FIXED Bottom Dock (Full Width Screen Edge Bar like image) */}
-              <div className="sm:hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-slate-200/90 shadow-[0_-8px_30px_rgb(0,0,0,0.15)] p-4 flex items-center justify-between gap-3 animate-in slide-in-from-bottom-5">
-                <div className="flex flex-col shrink-0">
-                  <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
-                    TOTAL PEMBAYARAN
-                  </span>
-                  <span className="text-base font-black text-blue-700 tracking-tight">
-                    Rp {finalGrandTotal.toLocaleString('id-ID')}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setCurrentStep(1)}
-                    className="px-3 py-3 rounded-xl bg-slate-100 text-slate-700 font-extrabold text-[11px] cursor-pointer"
-                  >
-                    Kembali
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSubmitOrder}
-                    disabled={isSubmitting}
-                    className="py-3 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-black text-xs shadow-lg shadow-blue-600/30 transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {isSubmitting ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <>
-                        <span>Bayar Now</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
             </div>
           </div>
         )}
 
         {/* ================= TAHAP 3: E-TICKET BERHASIL ================= */}
         {currentStep === 3 && completedOrder && (
-          <div className="space-y-6 animate-in zoom-in-95 duration-300">
+          <div className="space-y-4 sm:space-y-6 animate-in zoom-in-95 duration-300">
             {completedOrder.status === 'PAID' ? (
-              <div className="bg-gradient-to-br from-blue-700 via-blue-800 to-indigo-900 text-white backdrop-blur-xl rounded-3xl p-6 sm:p-10 border border-blue-500 text-center space-y-6 shadow-2xl relative overflow-hidden">
-                <div className="w-20 h-20 rounded-full bg-white/20 border-2 border-white flex items-center justify-center mx-auto text-white shadow-xl animate-bounce">
-                  <CheckCircle2 className="w-10 h-10" />
+              <div className="bg-gradient-to-br from-blue-700 via-blue-800 to-indigo-900 text-white backdrop-blur-xl rounded-2xl sm:rounded-3xl p-5 sm:p-10 border border-blue-500 text-center space-y-4 sm:space-y-6 shadow-2xl relative overflow-hidden">
+                <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-white/20 border-2 border-white flex items-center justify-center mx-auto text-white shadow-xl animate-bounce">
+                  <CheckCircle2 className="w-7 h-7 sm:w-10 sm:h-10" />
                 </div>
 
-                <div className="space-y-2">
-                  <span className="px-4 py-1.5 rounded-full bg-emerald-400 text-slate-950 text-xs font-black uppercase tracking-wider">
+                <div className="space-y-1.5 sm:space-y-2">
+                  <span className="inline-block px-3 py-1 sm:px-4 sm:py-1.5 rounded-full bg-emerald-400 text-slate-950 text-[10px] sm:text-xs font-black uppercase tracking-wider">
                     PEMBAYARAN TERKONFIRMASI & TIKET RESMI TERBIT
                   </span>
-                  <h2 className="text-3xl font-black text-white tracking-tight">Selamat! E-Ticket Berhasil Diterbitkan</h2>
+                  <h2 className="text-xl sm:text-3xl font-black text-white tracking-tight">Selamat! E-Ticket Berhasil Diterbitkan</h2>
                   <p className="text-xs sm:text-sm text-blue-100 max-w-lg mx-auto font-medium">
                     Order <strong>#{completedOrder.order_number || completedOrder.id}</strong> telah berhasil diproses. E-Ticket resmi telah dikirim ke email <strong>{buyerEmail}</strong>.
                   </p>
                 </div>
 
                 {/* Order Ticket QR Card */}
-                <div className="max-w-md mx-auto p-6 rounded-3xl bg-white text-slate-900 border border-slate-200 space-y-4 text-left shadow-xl">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="max-w-md mx-auto p-4 sm:p-6 rounded-2xl sm:rounded-3xl bg-white text-slate-900 border border-slate-200 space-y-3 sm:space-y-4 text-left shadow-xl">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 sm:pb-3">
                     <div>
                       <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">EVENT</span>
                       <h4 className="font-black text-sm text-slate-900">{event.title}</h4>
                     </div>
-                    <span className="text-xs font-black text-blue-700 bg-blue-50 px-2.5 py-1 rounded-xl border border-blue-200">
+                    <span className="text-xs font-black text-blue-700 bg-blue-50 px-2.5 py-1 rounded-xl border border-blue-200 shrink-0">
                       {totalTicketCount} Tiket
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-center p-4 bg-slate-50 rounded-2xl border border-slate-200">
-                    <QrCode className="w-36 h-36 text-slate-900" />
+                  <div className="flex items-center justify-center p-3 sm:p-4 bg-slate-50 rounded-2xl border border-slate-200">
+                    <QrCode className="w-28 h-28 sm:w-36 sm:h-36 text-slate-900" />
                   </div>
 
                   <div className="text-center space-y-1">
@@ -2419,8 +2367,8 @@ export default function EventCheckoutClient() {
                   </div>
                 </div>
 
-                {/* Action Buttons */}
-                <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto">
+                {/* Action Buttons (Desktop) */}
+                <div className="hidden sm:flex pt-2 flex-row items-center justify-center gap-3 max-w-md mx-auto">
                   <Link
                     href="/dashboard/tickets"
                     className="w-full sm:flex-1 py-3.5 px-6 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shadow-lg transition-all flex items-center justify-center gap-2"
@@ -2439,23 +2387,23 @@ export default function EventCheckoutClient() {
               </div>
             ) : (
               /* PENDING PAYMENT STATE - AWAITING USER TRANSFER */
-              <div className="bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 text-white backdrop-blur-xl rounded-3xl p-6 sm:p-10 border border-slate-700 text-center space-y-6 shadow-2xl relative overflow-hidden">
-                <div className="w-20 h-20 rounded-full bg-amber-400/20 border-2 border-amber-400 flex items-center justify-center mx-auto text-amber-300 shadow-xl">
-                  <Clock className="w-10 h-10 animate-pulse text-amber-400" />
+              <div className="bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 text-white backdrop-blur-xl rounded-2xl sm:rounded-3xl p-5 sm:p-10 border border-slate-700 text-center space-y-4 sm:space-y-6 shadow-2xl relative overflow-hidden">
+                <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-amber-400/20 border-2 border-amber-400 flex items-center justify-center mx-auto text-amber-300 shadow-xl">
+                  <Clock className="w-7 h-7 sm:w-10 sm:h-10 animate-pulse text-amber-400" />
                 </div>
 
-                <div className="space-y-2">
-                  <span className="px-4 py-1.5 rounded-full bg-amber-400 text-slate-950 text-xs font-black uppercase tracking-wider">
+                <div className="space-y-1.5 sm:space-y-2">
+                  <span className="inline-block px-3 py-1 sm:px-4 sm:py-1.5 rounded-full bg-amber-400 text-slate-950 text-[10px] sm:text-xs font-black uppercase tracking-wider">
                     MENUNGGU PEMBAYARAN (PENDING)
                   </span>
-                  <h2 className="text-3xl font-black text-white tracking-tight">Pesanan Berhasil Dibuat</h2>
+                  <h2 className="text-xl sm:text-3xl font-black text-white tracking-tight">Pesanan Berhasil Dibuat</h2>
                   <p className="text-xs sm:text-sm text-slate-300 max-w-lg mx-auto font-medium leading-relaxed">
                     Pesanan <strong>#{completedOrder.order_number || completedOrder.id}</strong> telah tercatat. Silakan lakukan pembayaran tagihan sebesar <strong>Rp {finalGrandTotal.toLocaleString('id-ID')}</strong> agar E-Tiket Anda resmi diterbitkan.
                   </p>
                 </div>
 
                 {/* Instruction Card */}
-                <div className="max-w-md mx-auto p-6 rounded-3xl bg-white text-slate-900 border border-slate-200 space-y-4 text-left shadow-xl">
+                <div className="max-w-md mx-auto p-4 sm:p-6 rounded-2xl sm:rounded-3xl bg-white text-slate-900 border border-slate-200 space-y-3 sm:space-y-4 text-left shadow-xl">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                     <div>
                       <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">EVENT</span>
@@ -2531,8 +2479,8 @@ export default function EventCheckoutClient() {
                   </div>
                 </div>
 
-                {/* Action Buttons */}
-                <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto">
+                {/* Action Buttons (Desktop) */}
+                <div className="hidden sm:flex pt-2 flex-row items-center justify-center gap-3 max-w-md mx-auto">
                   {completedOrder.payment_url ? (
                     <a
                       href={completedOrder.payment_url}
@@ -2576,6 +2524,441 @@ export default function EventCheckoutClient() {
         )}
       </main>
 
+      {/* UNIFIED MOBILE BOTTOM CHECKOUT CARD (TAHAP 1, 2, 3 + TIKET TERSEDIA DI ATAS KETENTUAN) */}
+      <div className="sm:hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-slate-200/90 shadow-[0_-10px_35px_rgb(0,0,0,0.14)] rounded-t-3xl px-4 pt-2 pb-[max(0.875rem,env(safe-area-inset-bottom))] space-y-2.5 animate-in slide-in-from-bottom-5">
+        {/* Top Pull Handle & Compact Stepper Bar (Tahap 1, 2, 3) */}
+        <div className="space-y-2">
+          <div className="w-9 h-1 rounded-full bg-slate-200 mx-auto" />
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              { step: 1, label: 'Data & Tiket' },
+              { step: 2, label: 'Pembayaran' },
+              { step: 3, label: 'E-Ticket' },
+            ].map((item) => {
+              const isCompleted = currentStep > item.step;
+              const isActive = currentStep === item.step;
+              const canJumpBack = item.step === 1 && currentStep === 2;
+
+              return (
+                <button
+                  key={item.step}
+                  type="button"
+                  disabled={!canJumpBack}
+                  onClick={() => {
+                    if (canJumpBack) {
+                      setCurrentStep(1);
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }
+                  }}
+                  className={`flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl border text-[10px] font-black tracking-tight transition-all ${
+                    isActive
+                      ? 'bg-blue-50 border-blue-300 text-blue-800 shadow-2xs'
+                      : isCompleted
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800 cursor-pointer active:scale-95'
+                        : 'bg-slate-50 border-slate-200/80 text-slate-400 cursor-default'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-black shrink-0 ${
+                      isActive
+                        ? 'bg-blue-600 text-white'
+                        : isCompleted
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-200 text-slate-500'
+                    }`}
+                  >
+                    {isCompleted ? <Check className="w-2.5 h-2.5 stroke-[3]" /> : item.step}
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* TAHAP 1: TIKET TERSEDIA + KETENTUAN + VALIDASI + SUBTOTAL CTA */}
+        {currentStep === 1 && (
+          <div className="space-y-2.5">
+            {/* Available Non-Sold-Out Ticket Tray Header & Toggle */}
+            <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsMobileTicketTrayOpen((prev) => !prev)}
+                className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left bg-white border-b border-slate-100 cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-6 h-6 rounded-lg bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center shrink-0">
+                    <Ticket className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="text-[11px] font-black text-slate-900 truncate">
+                    Pilih Tiket Tersedia
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[9px] font-black shrink-0 ${
+                      totalTicketCount > 0
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 text-slate-500 border border-slate-200'
+                    }`}
+                  >
+                    {totalTicketCount}/4 dipilih
+                  </span>
+                </div>
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-blue-600 shrink-0">
+                  <span>{isMobileTicketTrayOpen ? 'Tutup' : 'Pilih'}</span>
+                  <ChevronUp
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      isMobileTicketTrayOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {isMobileTicketTrayOpen && (
+                <div className="p-2 max-h-[172px] overflow-y-auto space-y-1.5">
+                  {availableCheckoutTickets.length === 0 ? (
+                    <div className="py-3 px-2 text-center text-[11px] font-bold text-slate-500">
+                      Semua kategori tiket telah habis terjual (Sold Out).
+                    </div>
+                  ) : (
+                    availableCheckoutTickets.map((ticket) => {
+                      const selected = selectedTickets.find((t) => t.ticket_type_id === ticket.id);
+                      const qty = selected ? selected.quantity : 0;
+                      const priceNum = Number(ticket.price);
+                      const categoryLabel = ticket.category?.trim();
+
+                      return (
+                        <div
+                          key={ticket.id}
+                          className={`p-2 rounded-xl border transition-all flex items-center justify-between gap-2 ${
+                            qty > 0
+                              ? 'bg-blue-50/80 border-blue-400 shadow-2xs'
+                              : 'bg-white border-slate-200/90'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-[11px] font-extrabold text-slate-900 truncate">
+                                {ticket.name}
+                              </span>
+                              {categoryLabel && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[9px] font-extrabold uppercase tracking-tight shrink-0">
+                                  {categoryLabel}
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`text-xs font-black block ${
+                                qty > 0 ? 'text-blue-700' : 'text-slate-800'
+                              }`}
+                            >
+                              Rp {priceNum.toLocaleString('id-ID')}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200/90 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleQuantityChange(ticket.id, qty - 1)}
+                              disabled={qty <= 0}
+                              className="w-7 h-7 rounded-md bg-white disabled:opacity-35 text-slate-800 font-black text-xs flex items-center justify-center cursor-pointer disabled:cursor-not-allowed active:scale-95 transition-all"
+                            >
+                              -
+                            </button>
+                            <span className="w-5 text-center text-xs font-black text-slate-900">
+                              {qty}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleQuantityChange(ticket.id, qty + 1)}
+                              disabled={totalTicketCount >= 4}
+                              className="w-7 h-7 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-35 text-white font-black text-xs flex items-center justify-center cursor-pointer disabled:cursor-not-allowed active:scale-95 transition-all"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Terms Agreement Above Bottom CTA */}
+            <div className="flex items-start gap-2 text-[11px] text-slate-700 font-medium px-0.5">
+              <input
+                type="checkbox"
+                id="terms-checkbox-mobile"
+                checked={isAgreedTerms}
+                onChange={(e) => setIsAgreedTerms(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-blue-600 rounded cursor-pointer shrink-0"
+              />
+              <label htmlFor="terms-checkbox-mobile" className="cursor-pointer select-none leading-snug">
+                Saya menyetujui{' '}
+                <Link href="/terms" target="_blank" className="font-extrabold text-blue-600 underline">
+                  Ketentuan Layanan
+                </Link>{' '}
+                &{' '}
+                <Link href="/privacy" target="_blank" className="font-extrabold text-blue-600 underline">
+                  Kebijakan Privasi Metix
+                </Link>
+                .
+              </label>
+            </div>
+
+            {!isStep1Valid && (
+              <div className="px-2.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                <span className="truncate">
+                  {totalTicketCount === 0
+                    ? 'Pilih minimal 1 tiket di atas terlebih dahulu.'
+                    : !isAgreedTerms
+                      ? 'Centang persetujuan Ketentuan Layanan di atas.'
+                      : !isBuyerNikValid
+                        ? `Nomor ${buyerIdentityType === 'PASSPORT' ? 'Passport pemesan min. 6 karakter' : 'NIK KTP pemesan harus tepat 16 digit angka'}.`
+                        : !isBuyerPhoneValid
+                          ? 'Nomor WhatsApp pemesan harus valid (10-13 digit angka).'
+                          : !isHoldersValid
+                            ? 'Lengkapi data pemegang tiket (KTP/Passport & WA valid).'
+                            : 'Lengkapi seluruh field identitas pemesan.'}
+                </span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 pt-0.5">
+              <div className="flex flex-col shrink-0">
+                <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
+                  SUBTOTAL ({totalTicketCount} TIKET)
+                </span>
+                <span className="text-base font-black text-blue-700 tracking-tight">
+                  Rp {finalGrandTotal.toLocaleString('id-ID')}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (isStep1Valid) {
+                    setCurrentStep(2);
+                    if (typeof window !== 'undefined') {
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  }
+                }}
+                disabled={!isStep1Valid}
+                className="py-3 px-5 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black text-xs shadow-lg shadow-blue-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <span>Pilih Metode</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* TAHAP 2: RINGKASAN BIAYA INLINE + ERROR + AKSI PEMBAYARAN */}
+        {currentStep === 2 && (
+          <div className="space-y-2.5">
+            <div className="rounded-2xl border border-slate-200/90 bg-slate-50/80 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsMobileFeeSummaryOpen((prev) => !prev)}
+                className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left bg-white cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-black shrink-0">
+                    {selectedPaymentName}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-600 truncate">
+                    {totalTicketCount} Tiket + Pajak & Layanan
+                  </span>
+                </div>
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-blue-600 shrink-0">
+                  <span>{isMobileFeeSummaryOpen ? 'Tutup' : 'Rincian'}</span>
+                  <ChevronUp
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      isMobileFeeSummaryOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {isMobileFeeSummaryOpen && (
+                <div className="px-3 py-2.5 border-t border-slate-200/80 space-y-1.5 text-[11px] text-slate-700 font-medium">
+                  <div className="flex justify-between items-center">
+                    <span>Subtotal Tiket ({totalTicketCount} pcs)</span>
+                    <span className="font-extrabold text-slate-900">
+                      Rp {totalPrice.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span>Pajak</span>
+                    <span className="font-extrabold text-slate-800">
+                      +Rp {localTaxAmount.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  {platformFee > 0 && (
+                    <div className="flex justify-between items-center">
+                      <span>Biaya Layanan ({selectedPaymentName})</span>
+                      <span className="font-extrabold text-slate-800">
+                        +Rp {platformFee.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                  )}
+                  {appliedPromo && appliedPromo.discountAmount > 0 && (
+                    <div className="flex justify-between items-center text-emerald-600 font-bold">
+                      <span>Potongan Promo</span>
+                      <span>-Rp {appliedPromo.discountAmount.toLocaleString('id-ID')}</span>
+                    </div>
+                  )}
+                  {appliedPromo?.benefit_name && (
+                    <div className="flex justify-between items-center text-amber-700 font-bold bg-amber-50 px-2 py-1 rounded-lg border border-amber-200">
+                      <span className="flex items-center gap-1">
+                        <Coffee className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>Bonus:</span>
+                      </span>
+                      <span className="truncate max-w-[170px]">{appliedPromo.benefit_name}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {errorMessage && (
+              <div className="px-2.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                <span className="line-clamp-2">{errorMessage}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex flex-col shrink-0">
+                <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
+                  TOTAL PEMBAYARAN
+                </span>
+                <span className="text-base font-black text-blue-700 tracking-tight">
+                  Rp {finalGrandTotal.toLocaleString('id-ID')}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentStep(1);
+                    if (typeof window !== 'undefined') {
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  }}
+                  className="px-3 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-[11px] cursor-pointer"
+                >
+                  Kembali
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSubmitOrder}
+                  disabled={isSubmitting}
+                  className="py-3 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-black text-xs shadow-lg shadow-blue-600/30 transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <>
+                      <span>Bayar Now</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAHAP 3: RINGKASAN ORDER & AKSI E-TICKET / PEMBAYARAN */}
+        {currentStep === 3 && completedOrder && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="min-w-0">
+                <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider block">
+                  ORDER #{completedOrder.order_number || completedOrder.id}
+                </span>
+                <span className="text-xs font-black text-slate-900">
+                  {totalTicketCount} Tiket • Rp {finalGrandTotal.toLocaleString('id-ID')}
+                </span>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 border ${
+                  completedOrder.status === 'PAID'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                }`}
+              >
+                {completedOrder.status === 'PAID' ? 'Lunas • Terbit' : 'Menunggu Bayar'}
+              </span>
+            </div>
+
+            {completedOrder.status === 'PAID' ? (
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/dashboard/tickets"
+                  className="flex-1 py-3 px-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shadow-md transition-all flex items-center justify-center gap-1.5"
+                >
+                  <Ticket className="w-4 h-4 text-slate-950 shrink-0" />
+                  <span>Lihat Tiket Saya</span>
+                </Link>
+                <Link
+                  href="/"
+                  className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 font-extrabold text-xs transition-all text-center shrink-0"
+                >
+                  Beranda
+                </Link>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                {completedOrder.payment_url ? (
+                  <a
+                    href={completedOrder.payment_url}
+                    className="flex-1 py-3 px-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-md transition-all flex items-center justify-center gap-1.5 text-center"
+                  >
+                    <CreditCard className="w-4 h-4 text-slate-950 shrink-0" />
+                    <span className="truncate">Bayar Via DOKU</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleRetryPayment}
+                    disabled={isRetryingPayment}
+                    className="flex-1 py-3 px-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-black text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {isRetryingPayment ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        <span>Menghubungkan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Coba Bayar Ulang</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <Link
+                  href="/dashboard/tickets"
+                  className="px-3.5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shadow-md transition-all flex items-center justify-center gap-1.5 shrink-0"
+                >
+                  <Ticket className="w-3.5 h-3.5 text-slate-950 shrink-0" />
+                  <span>Tiket Saya</span>
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Auth Modal for Forced Login on Checkout Page */}
       <AuthModal
         isOpen={isAuthModalOpen}
@@ -2602,7 +2985,9 @@ export default function EventCheckoutClient() {
         }}
       />
 
-      <Footer />
+      <div className="hidden sm:block">
+        <Footer />
+      </div>
     </div>
   );
 }

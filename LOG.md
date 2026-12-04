@@ -10,6 +10,35 @@ session — it records what the code cannot say for itself.
 
 ---
 
+## 2026-12-04 — Mobile Checkout Bottom Card Across Steps 1–3 & Available-Only Ticket Filter
+
+**Did:**
+- Updated [src/app/events/[id]/checkout/EventCheckoutClient.tsx](file:///d:/metix-frontend/src/app/events/%5Bid%5D/checkout/EventCheckoutClient.tsx):
+  - Filtered out sold-out (`isTicketTypeSoldOut`) and expired tickets from checkout (`availableCheckoutTickets` and Step 1 ticket list), showing only available tickets.
+  - Replaced separate top mobile stepper and standalone Step 1/Step 2 docks with a unified fixed mobile bottom checkout card (`sm:hidden rounded-t-3xl`) embedding the compact `1. Data & Tiket • 2. Pembayaran • 3. E-Ticket` stepper across all 3 steps.
+  - Placed an expandable, scrollable available-ticket tray directly above the `"Saya menyetujui Ketentuan Layanan & Kebijakan Privasi Metix"` checkbox in the mobile Step 1 bottom card and hid the tall duplicate mobile Step 1 ticket list (`hidden sm:block`).
+  - Added inline collapsible fee breakdown (`Rincian`) inside Step 2 mobile bottom card (hiding duplicate desktop `Rincian Pembayaran` card on mobile), bounded mobile VA bank grid height (`max-h-[164px]`), tightened Step 1–3 card paddings and Step 3 QR sizing, and surfaced Step 3 `PAID`/`PENDING` primary CTAs inside the fixed mobile bottom card (`Footer` hidden on mobile).
+- Verified with `npx tsc --noEmit` (exit 0).
+
+**Why:**
+- Mobile buyers previously had to scroll extensively past sold-out categories, long form sections, payment fee breakdowns, and tall Step 3 confirmation layouts to find step progress, available tickets, and final actions. Keeping Steps 1–3 controls and available ticket selection pinned inside one compact bottom card keeps checkout reachable with minimal scrolling.
+
+---
+
+## 2026-12-04 — Add Android-Style Mobile Bottom Navigation for Buyer & Owner
+
+**Did:**
+- Unified and replaced `BuyerMobileBottomNav.tsx` with [src/components/layout/MobileBottomNav.tsx](file:///d:/metix-frontend/src/components/layout/MobileBottomNav.tsx) supporting mobile bottom tabs (`lg:hidden`) keyed by role (`ROLE_BOTTOM_TABS`):
+  - `BUYER`: `Dashboard`, `Transfer Tiket`, elevated center `Tiket Saya`, `Profil`, `Pengaturan` (drawer hidden on mobile for Buyer).
+  - `OWNER`: `Dashboard`, `User`, `Order`, `Payment`, `Persetujuan Dana` (keeping the 3-line hamburger toggle and full mobile slide-out drawer intact in `Header.tsx` and `Sidebar.tsx` for full 13-menu access).
+- Updated [src/components/layout/DashboardLayout.tsx](file:///d:/metix-frontend/src/components/layout/DashboardLayout.tsx) to use `hasMobileBottomNav(user)` for bottom padding (`pb-24 lg:pb-6`) and render `<MobileBottomNav user={user} />`.
+- Removed obsolete `src/components/layout/BuyerMobileBottomNav.tsx` and verified with `npx tsc --noEmit` (0 errors).
+
+**Why:**
+- Owner requested quick mobile bottom navigation with icons for top executive workflows alongside the 3-line full menu drawer, unified cleanly without duplicating nav rendering logic.
+
+---
+
 ## 2026-11-25 — Unify Net Ticket Omzet & Real Fees Across Dashboard, Reports & Ticket-Category
 
 **Did:**

@@ -185,8 +185,8 @@ interface SidebarNavItem {
 
   return (
     <>
-      {/* Backdrop for Mobile */}
-      {isOpen && (
+      {/* Backdrop for Mobile (not shown for Buyer who uses Bottom Nav) */}
+      {isOpen && currentRole !== ROLES.BUYER && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs lg:hidden transition-opacity duration-300"
           onClick={onClose}
@@ -197,7 +197,7 @@ interface SidebarNavItem {
       {/* Compact Sidebar Container */}
       <aside
         className={`fixed top-0 left-0 z-50 h-screen w-56 bg-white border-r border-slate-200/90 text-slate-800 transition-transform duration-300 ease-in-out lg:translate-x-0 ${isOpen ? 'translate-x-0' : '-translate-x-full'
-          } flex flex-col justify-between shadow-xs select-none`}
+          } ${currentRole === ROLES.BUYER ? 'hidden lg:flex' : 'flex'} flex-col justify-between shadow-xs select-none`}
       >
         {/* Top Header / Branding & Role Badge (Flat / Fixed di atas) */}
         <div className="shrink-0 bg-white border-b border-slate-100">

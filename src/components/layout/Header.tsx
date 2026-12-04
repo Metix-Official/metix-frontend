@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { CURRENT_USER } from '@/data/mockData';
 import { UserProfile, logoutApi, getPhotoUrl } from '@/lib/api';
-import { getUserRole } from '@/lib/roles';
+import { getUserRole, ROLES } from '@/lib/roles';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 
@@ -291,19 +291,33 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-30 h-14 sm:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-4 lg:px-6 flex items-center justify-between transition-all shadow-2xs">
-      {/* Left section: Hamburger toggle + Page Title */}
-      <div className="flex items-center gap-3">
-        <button
-          onClick={onMenuClick}
-          className="lg:hidden p-1.5 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-          aria-label="Toggle Sidebar"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
+      {/* Left section: Hamburger toggle (or Brand Logo for Buyer mobile) + Page Title */}
+      <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
+        {getUserRole(user) === ROLES.BUYER ? (
+          <Link
+            href="/"
+            className="lg:hidden flex items-center shrink-0 pr-2.5 border-r border-slate-200 hover:opacity-90 transition-opacity"
+            title="Beranda METIX"
+          >
+            <img
+              src="/mitex.png"
+              alt="METIX Logo"
+              className="h-6 w-auto object-contain"
+            />
+          </Link>
+        ) : (
+          <button
+            onClick={onMenuClick}
+            className="lg:hidden p-1.5 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors shrink-0"
+            aria-label="Toggle Sidebar"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
 
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <h1 className="text-base lg:text-lg font-black text-slate-900 tracking-tight">
+        <div className="space-y-0.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-sm sm:text-base lg:text-lg font-black text-slate-900 tracking-tight truncate">
               {pageTitle}
             </h1>
             {(() => {

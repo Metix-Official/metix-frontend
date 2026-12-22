@@ -19,6 +19,7 @@ import {
   fetchDashboardData,
   ApiBankAccount,
   ApiWithdrawal,
+  ApiWithdrawalBalance,
   getPhotoUrl,
 } from '@/lib/api';
 import { getUserRole, ROLES } from '@/lib/roles';
@@ -63,6 +64,9 @@ import {
   Receipt,
   ChevronLeft,
   ChevronRight,
+  Lock,
+  Ticket,
+  Percent,
 } from 'lucide-react';
 
 const COMMON_BANKS = [
@@ -88,21 +92,51 @@ const isPdfFile = (urlOrPath?: string | null, file?: File | null): boolean => {
   return clean.endsWith('.pdf') || clean.includes('.pdf');
 };
 
+const PLATFORM_RESERVE_PERCENT_DEFAULT = 7;
+const TAX_PERCENT_DEFAULT = 5;
+
+const resolveWithdrawalBreakdown = (item: ApiWithdrawal) => {
+  const total = Number(item.net_amount ?? item.amount ?? 0);
+  const rawTicketSales = Number(item.ticket_sales_amount ?? 0);
+  const rawTax = Number(item.tax_amount ?? 0);
+
+  if (rawTicketSales <= 0 && rawTax <= 0 && total > 0) {
+    return {
+      ticketSalesAmount: total,
+      taxAmount: 0,
+      type: 'TICKET_SALES' as const,
+    };
+  }
+
+  const type =
+    item.withdrawal_type ||
+    (rawTicketSales > 0 && rawTax > 0
+      ? ('COMBINED' as const)
+      : rawTax > 0
+        ? ('TAX' as const)
+        : ('TICKET_SALES' as const));
+
+  return {
+    ticketSalesAmount: rawTicketSales,
+    taxAmount: rawTax,
+    type,
+  };
+};
+
 export default function WithdrawalManagementPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Stats / Balance
   const [availableBalance, setAvailableBalance] = useState<number>(0);
-  const [balanceSummary, setBalanceSummary] = useState<{
-    total_revenue: number;
-    total_withdrawn: number;
-    pending_withdrawal: number;
-    available_balance: number;
-  } | null>(null);
+  const [balanceSummary, setBalanceSummary] = useState<ApiWithdrawalBalance | null>(null);
   const [ownerSummary, setOwnerSummary] = useState<{
     total_completed_amount: number;
     total_pending_amount: number;
+    total_completed_ticket_sales?: number;
+    total_completed_tax?: number;
+    total_pending_ticket_sales?: number;
+    total_pending_tax?: number;
     total_count: number;
   } | null>(null);
   const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>([]);
@@ -136,8 +170,10 @@ export default function WithdrawalManagementPage() {
   // Withdrawal Request Modal State
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
   const [selectedBankId, setSelectedBankId] = useState<string>('');
-  const [withdrawAmountRaw, setWithdrawAmountRaw] = useState<number>(0);
-  const [withdrawAmountDisplay, setWithdrawAmountDisplay] = useState<string>('');
+  const [ticketSalesAmountRaw, setTicketSalesAmountRaw] = useState<number>(0);
+  const [ticketSalesAmountDisplay, setTicketSalesAmountDisplay] = useState<string>('');
+  const [taxAmountRaw, setTaxAmountRaw] = useState<number>(0);
+  const [taxAmountDisplay, setTaxAmountDisplay] = useState<string>('');
   const [isSubmittingWithdrawal, setIsSubmittingWithdrawal] = useState(false);
   const [withdrawalFormError, setWithdrawalFormError] = useState<string | null>(null);
 
@@ -202,7 +238,7 @@ export default function WithdrawalManagementPage() {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      // 1. Fetch Dashboard Stats for Available Balance (Pure ticket revenue subtotal without tax/fee)
+      // 1. Fetch Dashboard Stats for Owner gross GMV or EO fallback balance
       let grossRevenue = 0;
       const dash: any = await fetchDashboardData();
       if (dash) {
@@ -213,7 +249,9 @@ export default function WithdrawalManagementPage() {
           Number(payload?.stats?.totalRevenue || 0) ||
           Number(payload?.stats?.revenueThisMonth || 0) ||
           Number(payload?.totalRevenue || 0);
-        setAvailableBalance(grossRevenue);
+        if (isOwnerRole) {
+          setAvailableBalance(grossRevenue);
+        }
       }
 
       if (isOwnerRole) {
@@ -260,15 +298,41 @@ export default function WithdrawalManagementPage() {
           total: total,
         });
 
-        // Accurate synchronization: Saldo Siap Dicairkan = Total Revenue - (Completed + Processing + Pending Withdrawals)
+        // Accurate synchronization: Saldo Siap Dicairkan = 93% Penjualan Tiket (7% wajib disisakan) + Pajak 5% - Penarikan
         if (res.balance) {
           setAvailableBalance(res.balance.available_balance);
           setBalanceSummary(res.balance);
         } else {
-          const committedWithdrawn = list
-            .filter((w) => w.status === 'COMPLETED' || w.status === 'PENDING' || w.status === 'PROCESSING')
+          const reserveAmount = grossRevenue > 0 ? Math.ceil((grossRevenue * PLATFORM_RESERVE_PERCENT_DEFAULT) / 100) : 0;
+          const ticketEntitlement = Math.max(0, grossRevenue - reserveAmount);
+          const completedSum = list
+            .filter((w) => w.status === 'COMPLETED')
             .reduce((sum, w) => sum + (w.net_amount || w.amount || 0), 0);
-          setAvailableBalance(Math.max(0, grossRevenue - committedWithdrawn));
+          const pendingSum = list
+            .filter((w) => w.status === 'PENDING' || w.status === 'PROCESSING')
+            .reduce((sum, w) => sum + (w.net_amount || w.amount || 0), 0);
+          const fallbackAvailable = Math.max(0, ticketEntitlement - (completedSum + pendingSum));
+
+          setAvailableBalance(fallbackAvailable);
+          setBalanceSummary({
+            total_revenue: grossRevenue,
+            total_withdrawn: completedSum,
+            pending_withdrawal: pendingSum,
+            available_balance: fallbackAvailable,
+            ticket_sales_gross: grossRevenue,
+            platform_reserve_percentage: PLATFORM_RESERVE_PERCENT_DEFAULT,
+            platform_reserve_amount: reserveAmount,
+            ticket_sales_entitlement: ticketEntitlement,
+            ticket_sales_withdrawn: completedSum,
+            ticket_sales_pending: pendingSum,
+            available_ticket_sales_balance: fallbackAvailable,
+            tax_percentage: TAX_PERCENT_DEFAULT,
+            tax_total: 0,
+            tax_withdrawn: 0,
+            tax_pending: 0,
+            available_tax_balance: 0,
+            total_entitlement: ticketEntitlement,
+          });
         }
       }
     } catch (e) {
@@ -396,23 +460,71 @@ export default function WithdrawalManagementPage() {
     }
   };
 
-  // Format Input Nominal Penarikan
-  const handleAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Derived EO Fund Split Metrics (93% Penjualan Tiket + Pajak 5%, 7% wajib disisakan untuk keuntungan aplikasi)
+  const ticketSalesGross = balanceSummary?.ticket_sales_gross ?? balanceSummary?.total_revenue ?? 0;
+  const platformReservePercent = balanceSummary?.platform_reserve_percentage ?? PLATFORM_RESERVE_PERCENT_DEFAULT;
+  const platformReserveAmount =
+    balanceSummary?.platform_reserve_amount ??
+    (ticketSalesGross > 0 ? Math.ceil((ticketSalesGross * platformReservePercent) / 100) : 0);
+  const ticketSalesEntitlement =
+    balanceSummary?.ticket_sales_entitlement ?? Math.max(0, ticketSalesGross - platformReserveAmount);
+  const availableTicketSalesBalance =
+    balanceSummary?.available_ticket_sales_balance ??
+    Math.max(
+      0,
+      ticketSalesEntitlement -
+        ((balanceSummary?.ticket_sales_withdrawn ?? balanceSummary?.total_withdrawn ?? 0) +
+          (balanceSummary?.ticket_sales_pending ?? balanceSummary?.pending_withdrawal ?? 0))
+    );
+  const taxPercent = balanceSummary?.tax_percentage ?? TAX_PERCENT_DEFAULT;
+  const taxTotal = balanceSummary?.tax_total ?? 0;
+  const availableTaxBalance = balanceSummary?.available_tax_balance ?? 0;
+
+  const totalWithdrawAmount = ticketSalesAmountRaw + taxAmountRaw;
+  const isTicketAmountExceeding = ticketSalesAmountRaw > availableTicketSalesBalance;
+  const isTaxAmountExceeding = taxAmountRaw > availableTaxBalance;
+
+  // Format Input Nominal Penjualan Tiket
+  const handleTicketSalesAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value.replace(/\D/g, '');
     if (!raw) {
-      setWithdrawAmountRaw(0);
-      setWithdrawAmountDisplay('');
+      setTicketSalesAmountRaw(0);
+      setTicketSalesAmountDisplay('');
       return;
     }
     const num = parseInt(raw, 10);
-    setWithdrawAmountRaw(num);
-    setWithdrawAmountDisplay(num.toLocaleString('id-ID'));
+    setTicketSalesAmountRaw(num);
+    setTicketSalesAmountDisplay(num.toLocaleString('id-ID'));
   };
 
-  // Quick Amount Select Buttons
-  const handleQuickAmountSelect = (amount: number) => {
-    setWithdrawAmountRaw(amount);
-    setWithdrawAmountDisplay(amount.toLocaleString('id-ID'));
+  // Format Input Nominal Pajak 5%
+  const handleTaxAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value.replace(/\D/g, '');
+    if (!raw) {
+      setTaxAmountRaw(0);
+      setTaxAmountDisplay('');
+      return;
+    }
+    const num = parseInt(raw, 10);
+    setTaxAmountRaw(num);
+    setTaxAmountDisplay(num.toLocaleString('id-ID'));
+  };
+
+  const handleSelectTicketSalesAmount = (amount: number) => {
+    const safeAmount = Math.max(0, Math.floor(amount));
+    setTicketSalesAmountRaw(safeAmount);
+    setTicketSalesAmountDisplay(safeAmount > 0 ? safeAmount.toLocaleString('id-ID') : '');
+  };
+
+  const handleSelectTaxAmount = (amount: number) => {
+    const safeAmount = Math.max(0, Math.floor(amount));
+    setTaxAmountRaw(safeAmount);
+    setTaxAmountDisplay(safeAmount > 0 ? safeAmount.toLocaleString('id-ID') : '');
+  };
+
+  const handleWithdrawAllAvailable = () => {
+    handleSelectTicketSalesAmount(availableTicketSalesBalance);
+    handleSelectTaxAmount(availableTaxBalance);
   };
 
   // Submit Withdrawal Request Form
@@ -425,14 +537,28 @@ export default function WithdrawalManagementPage() {
       return;
     }
 
-    if (withdrawAmountRaw < 10000) {
-      setWithdrawalFormError('Nominal penarikan minimal adalah Rp 10.000.');
+    if (totalWithdrawAmount < 10000) {
+      setWithdrawalFormError('Total nominal penarikan minimal adalah Rp 10.000.');
       return;
     }
 
-    if (withdrawAmountRaw > availableBalance) {
+    if (isTicketAmountExceeding) {
       setWithdrawalFormError(
-        `Saldo siap dicairkan Anda tidak mencukupi (Tersedia: Rp ${availableBalance.toLocaleString('id-ID')}).`
+        `Nominal Penjualan Tiket melebihi batas tersedia (Maksimal Rp ${availableTicketSalesBalance.toLocaleString('id-ID')}). Sebesar ${platformReservePercent}% (Rp ${platformReserveAmount.toLocaleString('id-ID')}) wajib disisakan untuk keuntungan aplikasi.`
+      );
+      return;
+    }
+
+    if (isTaxAmountExceeding) {
+      setWithdrawalFormError(
+        `Nominal Pajak ${taxPercent}% melebihi saldo pajak tersedia (Maksimal Rp ${availableTaxBalance.toLocaleString('id-ID')}).`
+      );
+      return;
+    }
+
+    if (totalWithdrawAmount > availableBalance) {
+      setWithdrawalFormError(
+        `Total penarikan melebihi saldo siap dicairkan Anda (Tersedia: Rp ${availableBalance.toLocaleString('id-ID')}).`
       );
       return;
     }
@@ -441,21 +567,32 @@ export default function WithdrawalManagementPage() {
     try {
       await createWithdrawalRequest({
         organizer_bank_account_id: Number(selectedBankId),
-        amount: withdrawAmountRaw,
+        amount: totalWithdrawAmount,
+        ticket_sales_amount: ticketSalesAmountRaw,
+        tax_amount: taxAmountRaw,
       });
 
-      toast.success('Pengajuan Penarikan Dana Berhasil Dikirim! 🚀', {
-        description: `Permintaan penarikan dana sebesar Rp ${withdrawAmountRaw.toLocaleString(
-          'id-ID'
-        )} telah dikirim untuk diproses oleh Owner.`,
+      const breakdownParts: string[] = [];
+      if (ticketSalesAmountRaw > 0) {
+        breakdownParts.push(`Penjualan Tiket Rp ${ticketSalesAmountRaw.toLocaleString('id-ID')}`);
+      }
+      if (taxAmountRaw > 0) {
+        breakdownParts.push(`Pajak ${taxPercent}% Rp ${taxAmountRaw.toLocaleString('id-ID')}`);
+      }
+
+      toast.success('Pengajuan Penarikan Dana Berhasil Dikirim', {
+        description: `Total Rp ${totalWithdrawAmount.toLocaleString('id-ID')} (${breakdownParts.join(' + ')}) telah dikirim untuk diproses oleh Owner.`,
       });
 
       setIsWithdrawModalOpen(false);
-      setWithdrawAmountRaw(0);
-      setWithdrawAmountDisplay('');
+      setTicketSalesAmountRaw(0);
+      setTicketSalesAmountDisplay('');
+      setTaxAmountRaw(0);
+      setTaxAmountDisplay('');
       loadData();
-    } catch (err: any) {
-      setWithdrawalFormError(err?.message || 'Gagal mengajukan penarikan dana.');
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Gagal mengajukan penarikan dana.';
+      setWithdrawalFormError(message);
     } finally {
       setIsSubmittingWithdrawal(false);
     }
@@ -552,6 +689,30 @@ export default function WithdrawalManagementPage() {
     const detail = await fetchWithdrawalDetail(withdrawalId);
     setSelectedWithdrawalDetail(detail);
     setIsLoadingDetail(false);
+  };
+
+  const getWithdrawalTypeBadge = (item: ApiWithdrawal) => {
+    const { type } = resolveWithdrawalBreakdown(item);
+    switch (type) {
+      case 'COMBINED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200">
+            Tiket + Pajak 5%
+          </span>
+        );
+      case 'TAX':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-700 border border-amber-200">
+            Pajak 5%
+          </span>
+        );
+      default:
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
+            Penjualan Tiket
+          </span>
+        );
+    }
   };
 
   const getStatusBadge = (status: string) => {
@@ -700,6 +861,10 @@ export default function WithdrawalManagementPage() {
                   type="button"
                   onClick={() => {
                     setWithdrawalFormError(null);
+                    setTicketSalesAmountRaw(0);
+                    setTicketSalesAmountDisplay('');
+                    setTaxAmountRaw(0);
+                    setTaxAmountDisplay('');
                     setIsWithdrawModalOpen(true);
                   }}
                   className="px-4 py-2 rounded-xl bg-white text-blue-900 hover:bg-blue-50 font-extrabold text-xs flex items-center gap-1.5 shadow-md transition-all shrink-0 cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
@@ -748,6 +913,8 @@ export default function WithdrawalManagementPage() {
                   </h4>
                   <p className="text-[10px] text-emerald-700 font-semibold">
                     {completedCount} Transaksi Berhasil
+                    {ownerSummary?.total_completed_tax !== undefined &&
+                      ` | Tiket Rp ${(ownerSummary.total_completed_ticket_sales || 0).toLocaleString('id-ID')} • Pajak 5% Rp ${(ownerSummary.total_completed_tax || 0).toLocaleString('id-ID')}`}
                   </p>
                 </div>
                 <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700">
@@ -798,76 +965,137 @@ export default function WithdrawalManagementPage() {
           </div>
         ) : (
           /* EO STAT CARDS: Tailored for Event Organizers */
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
-              <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                Saldo Siap Dicairkan
-              </span>
-              <div className="flex items-center justify-between">
-                <h4 className="text-xl font-black text-slate-900">
-                  Rp {availableBalance.toLocaleString('id-ID')}
-                </h4>
-                <div className="p-1.5 rounded-xl bg-blue-50 text-blue-700">
-                  <Wallet className="w-4 h-4" />
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
-              <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                Total Penarikan Sukses
-              </span>
-              <div className="flex items-center justify-between">
-                <h4 className="text-xl font-black text-emerald-600">
-                  Rp {completedTotal.toLocaleString('id-ID')}
-                </h4>
-                <div className="p-1.5 rounded-xl bg-emerald-50 text-emerald-700">
-                  <CheckCircle2 className="w-4 h-4" />
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
-              <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                Pengajuan Dalam Proses
-              </span>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xl font-black text-amber-600">
-                    {pendingAndProcessingCount > 0
-                      ? `${pendingAndProcessingCount} Transaksi`
-                      : (balanceSummary?.pending_withdrawal ?? 0) > 0
-                      ? `Rp ${balanceSummary!.pending_withdrawal.toLocaleString('id-ID')}`
-                      : '0 Transaksi'}
-                  </h4>
-                  {pendingAndProcessingCount > 0 && (balanceSummary?.pending_withdrawal ?? 0) > 0 && (
-                    <p className="text-[10px] text-amber-700 font-semibold">
-                      Rp {balanceSummary!.pending_withdrawal.toLocaleString('id-ID')}
+          <div className="space-y-3 sm:space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
+                  Total Saldo Siap Dicairkan
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h4 className="text-xl font-black text-slate-900 truncate">
+                      Rp {availableBalance.toLocaleString('id-ID')}
+                    </h4>
+                    <p className="text-[10px] text-slate-500 font-semibold truncate">
+                      Tiket 93%: Rp {availableTicketSalesBalance.toLocaleString('id-ID')} | Pajak {taxPercent}%: Rp {availableTaxBalance.toLocaleString('id-ID')}
                     </p>
-                  )}
+                  </div>
+                  <div className="p-1.5 rounded-xl bg-blue-50 text-blue-700 shrink-0">
+                    <Wallet className="w-4 h-4" />
+                  </div>
                 </div>
-                <div className="p-1.5 rounded-xl bg-amber-50 text-amber-700">
-                  <Clock className="w-4 h-4" />
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
+                  Total Penarikan Sukses
+                </span>
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xl font-black text-emerald-600">
+                    Rp {completedTotal.toLocaleString('id-ID')}
+                  </h4>
+                  <div className="p-1.5 rounded-xl bg-emerald-50 text-emerald-700">
+                    <CheckCircle2 className="w-4 h-4" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
+                  Pengajuan Dalam Proses
+                </span>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xl font-black text-amber-600">
+                      {pendingAndProcessingCount > 0
+                        ? `${pendingAndProcessingCount} Transaksi`
+                        : (balanceSummary?.pending_withdrawal ?? 0) > 0
+                        ? `Rp ${balanceSummary!.pending_withdrawal.toLocaleString('id-ID')}`
+                        : '0 Transaksi'}
+                    </h4>
+                    {pendingAndProcessingCount > 0 && (balanceSummary?.pending_withdrawal ?? 0) > 0 && (
+                      <p className="text-[10px] text-amber-700 font-semibold">
+                        Rp {balanceSummary!.pending_withdrawal.toLocaleString('id-ID')}
+                      </p>
+                    )}
+                  </div>
+                  <div className="p-1.5 rounded-xl bg-amber-50 text-amber-700">
+                    <Clock className="w-4 h-4" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
+                  Rekening Utama Pencairan
+                </span>
+                <div className="flex items-center justify-between">
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-black text-slate-900 truncate">
+                      {primaryBankAccount ? primaryBankAccount.bank_name : 'Belum Didaftarkan'}
+                    </h4>
+                    <p className="text-[11px] text-slate-500 font-semibold truncate">
+                      {primaryBankAccount ? primaryBankAccount.account_number : '-'}
+                    </p>
+                  </div>
+                  <div className="p-1.5 rounded-xl bg-purple-50 text-purple-700 shrink-0">
+                    <Landmark className="w-4 h-4" />
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
-              <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                Rekening Utama Pencairan
-              </span>
-              <div className="flex items-center justify-between">
-                <div className="min-w-0">
-                  <h4 className="text-xs font-black text-slate-900 truncate">
-                    {primaryBankAccount ? primaryBankAccount.bank_name : 'Belum Didaftarkan'}
-                  </h4>
-                  <p className="text-[11px] text-slate-500 font-semibold truncate">
-                    {primaryBankAccount ? primaryBankAccount.account_number : '-'}
+            {/* 3-Bucket Allocation Strip: Penjualan Tiket (93%), Pajak 5%, dan Keuntungan Aplikasi 7% (Wajib Disisakan) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-blue-50/70 border border-blue-200/90 flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-blue-700">
+                    <Ticket className="w-3.5 h-3.5" /> Saldo Penjualan Tiket (93%)
+                  </span>
+                  <p className="text-lg font-black text-slate-900 truncate">
+                    Rp {availableTicketSalesBalance.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[11px] text-slate-600 font-medium">
+                    Hak EO Rp {ticketSalesEntitlement.toLocaleString('id-ID')} dari omzet Rp {ticketSalesGross.toLocaleString('id-ID')}
                   </p>
                 </div>
-                <div className="p-1.5 rounded-xl bg-purple-50 text-purple-700 shrink-0">
-                  <Landmark className="w-4 h-4" />
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-blue-700 border border-blue-200 shrink-0">
+                  Bisa Ditarik
+                </span>
+              </div>
+
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/70 border border-amber-200/90 flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                    <Percent className="w-3.5 h-3.5" /> Saldo Pajak Daerah ({taxPercent}%)
+                  </span>
+                  <p className="text-lg font-black text-amber-900 truncate">
+                    Rp {availableTaxBalance.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[11px] text-amber-800/80 font-medium">
+                    Total pajak {taxPercent}% terkumpul: Rp {taxTotal.toLocaleString('id-ID')}
+                  </p>
                 </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-amber-700 border border-amber-200 shrink-0">
+                  Bisa Ditarik
+                </span>
+              </div>
+
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-100/90 border border-slate-200 flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
+                    <Lock className="w-3.5 h-3.5 text-slate-700" /> Keuntungan Aplikasi ({platformReservePercent}%)
+                  </span>
+                  <p className="text-lg font-black text-slate-700 truncate">
+                    Rp {platformReserveAmount.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    Wajib disisakan dari penjualan tiket (tidak dapat ditarik EO)
+                  </p>
+                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-200 text-slate-700 border border-slate-300 shrink-0">
+                  Terkunci
+                </span>
               </div>
             </div>
           </div>
@@ -1093,8 +1321,32 @@ export default function WithdrawalManagementPage() {
                           </div>
                         </td>
 
-                        <td className="py-2.5 px-3 font-black text-slate-900 text-xs">
-                          Rp {(item.net_amount || item.amount || 0).toLocaleString('id-ID')}
+                        <td className="py-2.5 px-3">
+                          {(() => {
+                            const breakdown = resolveWithdrawalBreakdown(item);
+                            return (
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-black text-slate-900 text-xs">
+                                    Rp {(item.net_amount || item.amount || 0).toLocaleString('id-ID')}
+                                  </span>
+                                  {getWithdrawalTypeBadge(item)}
+                                </div>
+                                {(breakdown.ticketSalesAmount > 0 || breakdown.taxAmount > 0) && (
+                                  <div className="text-[10px] text-slate-500 font-semibold flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    {breakdown.ticketSalesAmount > 0 && (
+                                      <span>Tiket: Rp {breakdown.ticketSalesAmount.toLocaleString('id-ID')}</span>
+                                    )}
+                                    {breakdown.taxAmount > 0 && (
+                                      <span className="text-amber-700">
+                                        Pajak 5%: Rp {breakdown.taxAmount.toLocaleString('id-ID')}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         <td className="py-2.5 px-3">{getStatusBadge(item.status)}</td>
@@ -1363,139 +1615,291 @@ export default function WithdrawalManagementPage() {
 
       {/* ================= MODAL PENGAJUAN PENARIKAN DANA ================= */}
       {isWithdrawModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-in fade-in-0">
-          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-sm animate-in fade-in-0">
+          <div className="relative w-full max-w-xl bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[92vh]">
             {/* Header Modal */}
-            <div className="bg-gradient-to-r from-blue-700 to-indigo-700 p-6 text-white relative">
+            <div className="bg-gradient-to-r from-blue-700 to-indigo-700 p-5 sm:p-6 text-white relative shrink-0">
               <button
                 type="button"
                 onClick={() => setIsWithdrawModalOpen(false)}
-                className="absolute right-4 top-4 p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors"
+                className="absolute right-4 top-4 p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
               <h3 className="text-lg font-extrabold tracking-tight">Form Pengajuan Penarikan Dana</h3>
               <p className="text-xs text-blue-100 font-medium">
-                Tentukan rekening bank tujuan dan nominal dana yang ingin Anda cairkan.
+                Tentukan rekening bank tujuan dan nominal Penjualan Tiket (93%) serta Pajak {taxPercent}% yang ingin Anda cairkan.
               </p>
             </div>
 
             {withdrawalFormError && (
-              <div className="p-4 bg-rose-50 border-b border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2">
+              <div className="p-3.5 sm:p-4 bg-rose-50 border-b border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2 shrink-0">
                 <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
                 <span>{withdrawalFormError}</span>
               </div>
             )}
 
-            <form onSubmit={handleSubmitWithdrawal} className="p-6 space-y-5">
-              {/* Select Bank Account */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-extrabold text-slate-700 block">
-                  Pilih Rekening Bank Tujuan Pencairan <span className="text-rose-500">*</span>
-                </label>
-
-                {bankAccounts.length > 0 ? (
-                  <Select value={selectedBankId} onValueChange={setSelectedBankId}>
-                    <SelectTrigger className="w-full bg-slate-50 border border-slate-200 rounded-xl text-xs font-extrabold text-slate-900 focus:bg-white focus:border-blue-600">
-                      <SelectValue placeholder="Pilih Rekening Bank" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {bankAccounts.map((b) => (
-                        <SelectItem key={b.id} value={String(b.id)}>
-                          {b.bank_name} — {b.account_number} (a.n. {b.account_holder_name}){' '}
-                          {b.is_primary ? '(Utama)' : ''}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <div className="p-3 bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold rounded-xl flex items-center justify-between">
-                    <span>Belum ada rekening bank yang didaftarkan.</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsWithdrawModalOpen(false);
-                        handleOpenBankModal();
-                      }}
-                      className="text-blue-700 underline font-extrabold ml-2"
-                    >
-                      + Tambah Bank
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Amount Input */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <label className="font-extrabold text-slate-700">
-                    Nominal Penarikan Dana (Rp) <span className="text-rose-500">*</span>
+            <form onSubmit={handleSubmitWithdrawal} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
+                {/* Select Bank Account */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-extrabold text-slate-700 block">
+                    Pilih Rekening Bank Tujuan Pencairan <span className="text-rose-500">*</span>
                   </label>
-                  <span className="font-bold text-slate-500">
-                    Saldo Siap: <strong className="text-slate-900">Rp {availableBalance.toLocaleString('id-ID')}</strong>
-                  </span>
-                </div>
 
-                <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-slate-400 text-sm">
-                    Rp
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    value={withdrawAmountDisplay}
-                    onChange={handleAmountChange}
-                    placeholder="0"
-                    className="w-full pl-11 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-base font-black text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none transition-all"
-                  />
-                </div>
-
-                {/* Quick Amount Select Buttons */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {[100000, 500000, 1000000, 5000000].map((amt) => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => handleQuickAmountSelect(amt)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 text-[11px] font-extrabold border border-slate-200 transition-colors"
-                    >
-                      Rp {(amt / 1000).toLocaleString('id-ID')}rb
-                    </button>
-                  ))}
-                  {availableBalance > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => handleQuickAmountSelect(availableBalance)}
-                      className="px-2.5 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 text-[11px] font-black border border-blue-300 transition-colors"
-                    >
-                      Tarik Semua Saldo
-                    </button>
+                  {bankAccounts.length > 0 ? (
+                    <Select value={selectedBankId} onValueChange={setSelectedBankId}>
+                      <SelectTrigger className="w-full bg-slate-50 border border-slate-200 rounded-xl text-xs font-extrabold text-slate-900 focus:bg-white focus:border-blue-600">
+                        <SelectValue placeholder="Pilih Rekening Bank" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {bankAccounts.map((b) => (
+                          <SelectItem key={b.id} value={String(b.id)}>
+                            {b.bank_name} — {b.account_number} (a.n. {b.account_holder_name}){' '}
+                            {b.is_primary ? '(Utama)' : ''}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <div className="p-3 bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold rounded-xl flex items-center justify-between">
+                      <span>Belum ada rekening bank yang didaftarkan.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsWithdrawModalOpen(false);
+                          handleOpenBankModal();
+                        }}
+                        className="text-blue-700 underline font-extrabold ml-2 cursor-pointer"
+                      >
+                        + Tambah Bank
+                      </button>
+                    </div>
                   )}
                 </div>
+
+                {/* Alokasi Saldo & Ketentuan 7% Keuntungan Aplikasi */}
+                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="rounded-xl bg-white border border-blue-200/80 p-2.5">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 block">
+                        Penjualan Tiket (93%)
+                      </span>
+                      <span className="text-sm font-black text-slate-900">
+                        Rp {availableTicketSalesBalance.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-white border border-amber-200/80 p-2.5">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 block">
+                        Pajak Daerah ({taxPercent}%)
+                      </span>
+                      <span className="text-sm font-black text-amber-800">
+                        Rp {availableTaxBalance.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-slate-100 border border-slate-300/80 p-2.5">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1">
+                        <Lock className="w-3 h-3" /> Disisakan ({platformReservePercent}%)
+                      </span>
+                      <span className="text-sm font-black text-slate-700">
+                        Rp {platformReserveAmount.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-600 font-medium leading-relaxed">
+                    EO hanya dapat mencairkan <strong className="text-slate-900">Penjualan Tiket (maks. 93%)</strong> dan{' '}
+                    <strong className="text-amber-800">Pajak {taxPercent}%</strong>. Sebesar{' '}
+                    <strong className="text-slate-900">{platformReservePercent}% (Rp {platformReserveAmount.toLocaleString('id-ID')})</strong>{' '}
+                    wajib disisakan untuk keuntungan aplikasi ticketing.
+                  </p>
+                </div>
+
+                {/* Input 1: Nominal Penarikan Penjualan Tiket (93%) */}
+                <div className="space-y-2 rounded-2xl border border-blue-100 bg-blue-50/30 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                    <label className="font-extrabold text-slate-800 flex items-center gap-1.5">
+                      <Ticket className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Penarikan Penjualan Tiket (Rp)</span>
+                    </label>
+                    <span className="font-bold text-slate-500">
+                      Siap:{' '}
+                      <strong className="text-blue-700">
+                        Rp {availableTicketSalesBalance.toLocaleString('id-ID')}
+                      </strong>
+                    </span>
+                  </div>
+
+                  <div className="relative">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-slate-400 text-sm">
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={ticketSalesAmountDisplay}
+                      onChange={handleTicketSalesAmountChange}
+                      placeholder="0"
+                      className={`w-full pl-11 pr-4 py-2.5 rounded-xl text-base font-black text-slate-900 focus:outline-none transition-all border ${
+                        isTicketAmountExceeding
+                          ? 'bg-rose-50 border-rose-400 focus:border-rose-600'
+                          : 'bg-white border-slate-200 focus:border-blue-600'
+                      }`}
+                    />
+                  </div>
+
+                  {isTicketAmountExceeding && (
+                    <p className="text-[11px] font-bold text-rose-600 flex items-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Melebihi saldo Penjualan Tiket (maks. Rp {availableTicketSalesBalance.toLocaleString('id-ID')}). {platformReservePercent}% wajib disisakan untuk keuntungan aplikasi.
+                      </span>
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {availableTicketSalesBalance > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTicketSalesAmount(availableTicketSalesBalance)}
+                        className="px-2.5 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 text-[11px] font-black border border-blue-300 transition-colors cursor-pointer"
+                      >
+                        Tarik Semua Tiket (93%)
+                      </button>
+                    )}
+                    {ticketSalesAmountRaw > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTicketSalesAmount(0)}
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold transition-colors cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Input 2: Nominal Penarikan Pajak 5% */}
+                <div className="space-y-2 rounded-2xl border border-amber-200/80 bg-amber-50/40 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                    <label className="font-extrabold text-slate-800 flex items-center gap-1.5">
+                      <Percent className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Penarikan Pajak Daerah {taxPercent}% (Rp)</span>
+                    </label>
+                    <span className="font-bold text-slate-500">
+                      Siap:{' '}
+                      <strong className="text-amber-800">
+                        Rp {availableTaxBalance.toLocaleString('id-ID')}
+                      </strong>
+                    </span>
+                  </div>
+
+                  <div className="relative">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-slate-400 text-sm">
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      disabled={availableTaxBalance <= 0}
+                      value={taxAmountDisplay}
+                      onChange={handleTaxAmountChange}
+                      placeholder={availableTaxBalance > 0 ? '0' : 'Saldo pajak belum tersedia'}
+                      className={`w-full pl-11 pr-4 py-2.5 rounded-xl text-base font-black text-slate-900 focus:outline-none transition-all border disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${
+                        isTaxAmountExceeding
+                          ? 'bg-rose-50 border-rose-400 focus:border-rose-600'
+                          : 'bg-white border-amber-200 focus:border-amber-500'
+                      }`}
+                    />
+                  </div>
+
+                  {isTaxAmountExceeding && (
+                    <p className="text-[11px] font-bold text-rose-600 flex items-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Melebihi saldo Pajak {taxPercent}% tersedia (maks. Rp {availableTaxBalance.toLocaleString('id-ID')}).
+                      </span>
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {availableTaxBalance > 0 ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTaxAmount(availableTaxBalance)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-[11px] font-black border border-amber-300 transition-colors cursor-pointer"
+                        >
+                          Tarik Semua Pajak {taxPercent}%
+                        </button>
+                        {taxAmountRaw > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectTaxAmount(0)}
+                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold transition-colors cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-[11px] text-amber-800/80 font-medium">
+                        Saldo pajak {taxPercent}% akan terisi otomatis dari transaksi tiket berbayar yang dikenakan pajak.
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* One-click withdraw all allowed funds (93% Tiket + 5% Pajak, leaving 7% locked) */}
+                {availableBalance > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleWithdrawAllAvailable}
+                    className="w-full py-2 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-extrabold border border-blue-200 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Wallet className="w-3.5 h-3.5" />
+                    <span>
+                      Tarik Semua Saldo Siap (Tiket 93% + Pajak {taxPercent}% = Rp {availableBalance.toLocaleString('id-ID')})
+                    </span>
+                  </button>
+                )}
+
+                {/* Financial Calculation Breakdown Table */}
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
+                  <div className="flex items-center justify-between text-slate-600 font-medium">
+                    <span>Penarikan Penjualan Tiket (Maks. 93%)</span>
+                    <span className="font-bold text-slate-900">
+                      Rp {ticketSalesAmountRaw.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-600 font-medium">
+                    <span>Penarikan Pajak Daerah ({taxPercent}%)</span>
+                    <span className="font-bold text-amber-700">
+                      Rp {taxAmountRaw.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-500 font-medium">
+                    <span className="inline-flex items-center gap-1">
+                      <Lock className="w-3 h-3" /> Disisakan untuk Keuntungan Aplikasi ({platformReservePercent}%)
+                    </span>
+                    <span className="font-bold text-slate-700">
+                      Rp {platformReserveAmount.toLocaleString('id-ID')} (Terkunci)
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-600 font-medium">
+                    <span>Biaya Admin Transaksi</span>
+                    <span className="font-bold text-emerald-600">Rp 0 (Bebas Biaya)</span>
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 flex items-center justify-between font-black text-slate-900 text-sm">
+                    <span>Total Net Diterima</span>
+                    <span className="text-blue-700">
+                      Rp {totalWithdrawAmount.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                </div>
               </div>
 
-              {/* Financial Calculation Breakdown Table */}
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
-                <div className="flex items-center justify-between text-slate-600 font-medium">
-                  <span>Nominal Pengajuan Penarikan</span>
-                  <span className="font-bold text-slate-900">
-                    Rp {withdrawAmountRaw.toLocaleString('id-ID')}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-slate-600 font-medium">
-                  <span>Biaya Admin Transaksi</span>
-                  <span className="font-bold text-emerald-600">Rp 0 (Bebas Biaya)</span>
-                </div>
-                <div className="pt-2 border-t border-slate-200 flex items-center justify-between font-black text-slate-900 text-sm">
-                  <span>Total Net Diterima</span>
-                  <span className="text-blue-700">
-                    Rp {withdrawAmountRaw.toLocaleString('id-ID')}
-                  </span>
-                </div>
-              </div>
-
-              {/* Submit Action */}
-              <div className="pt-2 flex justify-end gap-2">
+              {/* Submit Action (Fixed Footer) */}
+              <div className="p-4 sm:p-5 border-t border-slate-200 bg-slate-50/90 flex items-center justify-end gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsWithdrawModalOpen(false)}
@@ -1505,16 +1909,27 @@ export default function WithdrawalManagementPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmittingWithdrawal || withdrawAmountRaw < 10000 || !selectedBankId || withdrawAmountRaw > availableBalance}
+                  disabled={
+                    isSubmittingWithdrawal ||
+                    totalWithdrawAmount < 10000 ||
+                    !selectedBankId ||
+                    isTicketAmountExceeding ||
+                    isTaxAmountExceeding ||
+                    totalWithdrawAmount > availableBalance
+                  }
                   className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-md shadow-blue-600/20 transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isSubmittingWithdrawal ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" /> Mengirim Pengajuan...
                     </>
-                  ) : withdrawAmountRaw > availableBalance && availableBalance < 10000 ? (
+                  ) : isTicketAmountExceeding ? (
+                    'Melebihi Batas Penjualan Tiket (93%)'
+                  ) : isTaxAmountExceeding ? (
+                    `Melebihi Batas Pajak ${taxPercent}%`
+                  ) : totalWithdrawAmount > availableBalance && availableBalance < 10000 ? (
                     'Saldo Habis / Rp 0'
-                  ) : withdrawAmountRaw > availableBalance ? (
+                  ) : totalWithdrawAmount > availableBalance ? (
                     'Saldo Tidak Cukup'
                   ) : (
                     <>
@@ -1607,18 +2022,43 @@ export default function WithdrawalManagementPage() {
 
                 {/* Amount & Bank Breakdown */}
                 <div className="space-y-4">
-                  <div className="p-4 rounded-2xl bg-blue-50/50 border border-blue-100 flex items-center justify-between">
-                    <div>
-                      <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">
-                        Nominal Pencairan Net
-                      </span>
-                      <span className="text-2xl font-black text-blue-700">
-                        Rp {(selectedWithdrawalDetail.net_amount || selectedWithdrawalDetail.amount).toLocaleString('id-ID')}
-                      </span>
+                  <div className="p-4 rounded-2xl bg-blue-50/50 border border-blue-100 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">
+                          Nominal Pencairan Net
+                        </span>
+                        <span className="text-2xl font-black text-blue-700">
+                          Rp {(selectedWithdrawalDetail.net_amount || selectedWithdrawalDetail.amount).toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                      <div className="flex flex-col items-end gap-1.5">
+                        <div className="p-3 rounded-2xl bg-blue-600 text-white">
+                          <Wallet className="w-6 h-6" />
+                        </div>
+                        {getWithdrawalTypeBadge(selectedWithdrawalDetail)}
+                      </div>
                     </div>
-                    <div className="p-3 rounded-2xl bg-blue-600 text-white">
-                      <Wallet className="w-6 h-6" />
-                    </div>
+
+                    {(() => {
+                      const detailBreakdown = resolveWithdrawalBreakdown(selectedWithdrawalDetail);
+                      return (
+                        <div className="pt-2.5 border-t border-blue-100 grid grid-cols-2 gap-2 text-xs">
+                          <div className="rounded-xl bg-white/90 border border-blue-100 p-2.5">
+                            <span className="text-[10px] font-bold text-slate-500 block">Penjualan Tiket</span>
+                            <span className="font-black text-slate-900">
+                              Rp {detailBreakdown.ticketSalesAmount.toLocaleString('id-ID')}
+                            </span>
+                          </div>
+                          <div className="rounded-xl bg-white/90 border border-amber-200/80 p-2.5">
+                            <span className="text-[10px] font-bold text-amber-700 block">Pajak Daerah 5%</span>
+                            <span className="font-black text-amber-800">
+                              Rp {detailBreakdown.taxAmount.toLocaleString('id-ID')}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
@@ -1849,9 +2289,12 @@ export default function WithdrawalManagementPage() {
 
                 {/* Target EO Bank Info Box */}
                 <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-br from-blue-50/80 via-indigo-50/40 to-white border border-blue-200/90 space-y-2.5 shadow-2xs">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-blue-600">
-                    Rekening Tujuan Transfer EO (Bank / DOKU Payout)
-                  </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-blue-600">
+                      Rekening Tujuan Transfer EO (Bank / DOKU Payout)
+                    </span>
+                    {getWithdrawalTypeBadge(selectedOwnerWithdrawal)}
+                  </div>
 
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div>
@@ -1879,6 +2322,26 @@ export default function WithdrawalManagementPage() {
                       </span>
                     </div>
                   </div>
+
+                  {(() => {
+                    const ownerBreakdown = resolveWithdrawalBreakdown(selectedOwnerWithdrawal);
+                    return (
+                      <div className="pt-2.5 border-t border-blue-100 grid grid-cols-2 gap-2 text-xs">
+                        <div className="rounded-xl bg-white border border-slate-200/80 p-2.5">
+                          <span className="text-[10px] font-bold text-slate-500 block">Porsi Penjualan Tiket</span>
+                          <span className="font-black text-slate-900">
+                            Rp {ownerBreakdown.ticketSalesAmount.toLocaleString('id-ID')}
+                          </span>
+                        </div>
+                        <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 p-2.5">
+                          <span className="text-[10px] font-bold text-amber-800 block">Porsi Pajak Daerah 5%</span>
+                          <span className="font-black text-amber-900">
+                            Rp {ownerBreakdown.taxAmount.toLocaleString('id-ID')}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Bukti Transfer Display / Upload Zone */}
@@ -2226,10 +2689,31 @@ export default function WithdrawalManagementPage() {
                     </span>
                   </div>
 
-                  <div className="mt-1">
+                  <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5">
+                    {getWithdrawalTypeBadge(selectedProofWithdrawal)}
                     {getStatusBadge(selectedProofWithdrawal.status)}
                   </div>
                 </div>
+
+                {(() => {
+                  const proofBreakdown = resolveWithdrawalBreakdown(selectedProofWithdrawal);
+                  return (
+                    <div className="col-span-2 pt-2.5 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-600 font-semibold">
+                        Penjualan Tiket:{' '}
+                        <strong className="text-slate-900">
+                          Rp {proofBreakdown.ticketSalesAmount.toLocaleString('id-ID')}
+                        </strong>
+                      </span>
+                      <span className="text-amber-800 font-semibold">
+                        Pajak 5%:{' '}
+                        <strong className="text-amber-900">
+                          Rp {proofBreakdown.taxAmount.toLocaleString('id-ID')}
+                        </strong>
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Area Bukti Transfer Gambar */}

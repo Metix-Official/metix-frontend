@@ -10,6 +10,28 @@ session — it records what the code cannot say for itself.
 
 ---
 
+## 2026-12-22 — Split Withdrawal (93% Ticket Sales & 5% Tax) with Mandatory 7% Platform Profit Reserve
+
+**Did:**
+- Backend (`metix-api`):
+  - Added migration [2026_12_22_200000_add_fund_breakdown_columns_to_withdrawals_table.php](file:///Users/lutfifahri/Developer/metix-api/database/migrations/2026_12_22_200000_add_fund_breakdown_columns_to_withdrawals_table.php) adding `withdrawal_type`, `ticket_sales_amount`, and `tax_amount` to `withdrawals` and backfilling legacy records as `TICKET_SALES`.
+  - Updated [WithdrawalService.php](file:///Users/lutfifahri/Developer/metix-api/app/Services/Organizer/WithdrawalService.php), [Withdrawal.php](file:///Users/lutfifahri/Developer/metix-api/app/Models/Withdrawal.php), [StoreWithdrawalRequest.php](file:///Users/lutfifahri/Developer/metix-api/app/Http/Requests/Api/V1/Organizer/StoreWithdrawalRequest.php), [WithdrawalResource.php](file:///Users/lutfifahri/Developer/metix-api/app/Http/Resources/Api/V1/WithdrawalResource.php), [OwnerWithdrawalController.php](file:///Users/lutfifahri/Developer/metix-api/app/Http/Controllers/Api/V1/Owner/OwnerWithdrawalController.php), and [EoDashboardService.php](file:///Users/lutfifahri/Developer/metix-api/app/Services/Dashboard/EoDashboardService.php):
+    - Enforced mandatory flat 7% reserve from ticket sales net subtotal (`platform_reserve_amount`), capping EO ticket sales withdrawals at 93%.
+    - Separated withdrawable 5% local tax (`available_tax_balance`) from ticket sales (`available_ticket_sales_balance`), allowing EO to withdraw either or both in one submission with strict per-bucket server-side validation and row-level locking.
+  - Expanded [WithdrawalTest.php](file:///Users/lutfifahri/Developer/metix-api/tests/Feature/Api/V1/WithdrawalTest.php) and verified 25 PHPUnit tests (230 assertions) pass.
+- Frontend (`metix-frontend`):
+  - Updated [src/lib/api.ts](file:///Users/lutfifahri/Developer/metix-frontend/src/lib/api.ts) (`ApiWithdrawalBalance`, `ApiWithdrawal`, `createWithdrawalRequest`, `fetchOwnerWithdrawals`).
+  - Updated [src/app/dashboard/withdrawals/page.tsx](file:///Users/lutfifahri/Developer/metix-frontend/src/app/dashboard/withdrawals/page.tsx) with a 3-bucket allocation strip (93% Ticket Sales, 5% Tax, 7% Locked Platform Profit), dual-input split withdrawal modal with quick-fill actions and live validation, and category badges + split breakdowns across EO/Owner history tables and detail/approval/proof modals.
+- Verified with `npx tsc --noEmit` (0 errors) and `npm run build` (34/34 routes).
+
+**Why:**
+- EO needed to distinguish withdrawals between Ticket Sales and 5% Local Tax while guaranteeing that a flat 7% from ticket sales always remains reserved for platform profit.
+
+**Watch out:**
+- Remember to run `php artisan migrate --force` on VPS (`/var/www/metix-api`) after deploying backend changes (service code also includes `Schema::hasColumn` guards).
+
+---
+
 ## 2026-12-04 — Mobile Checkout Bottom Card Across Steps 1–3 & Available-Only Ticket Filter
 
 **Did:**

@@ -4917,12 +4917,38 @@ export interface ApiBankAccount {
   updated_at?: string;
 }
 
+export type WithdrawalType = 'TICKET_SALES' | 'TAX' | 'COMBINED';
+
+export interface ApiWithdrawalBalance {
+  total_revenue: number;
+  total_withdrawn: number;
+  pending_withdrawal: number;
+  available_balance: number;
+  ticket_sales_gross?: number;
+  platform_reserve_percentage?: number;
+  platform_reserve_amount?: number;
+  ticket_sales_entitlement?: number;
+  ticket_sales_withdrawn?: number;
+  ticket_sales_pending?: number;
+  available_ticket_sales_balance?: number;
+  tax_percentage?: number;
+  tax_total?: number;
+  tax_withdrawn?: number;
+  tax_pending?: number;
+  available_tax_balance?: number;
+  total_entitlement?: number;
+}
+
 export interface ApiWithdrawal {
   id: number;
   organizer_profile_id?: number;
   organizer_bank_account_id: number;
+  organizer_name?: string | null;
   reference_number: string;
+  withdrawal_type?: WithdrawalType;
   amount: number;
+  ticket_sales_amount?: number;
+  tax_amount?: number;
   fee: number;
   net_amount: number;
   bank_name: string;
@@ -5069,12 +5095,7 @@ export async function fetchOrganizerWithdrawals(params?: {
     per_page: number;
     total: number;
   };
-  balance?: {
-    total_revenue: number;
-    total_withdrawn: number;
-    pending_withdrawal: number;
-    available_balance: number;
-  } | null;
+  balance?: ApiWithdrawalBalance | null;
 }> {
   const token = getStoredToken();
   if (!token) return { withdrawals: [] };
@@ -5121,6 +5142,8 @@ export async function fetchOrganizerWithdrawals(params?: {
 export async function createWithdrawalRequest(payload: {
   organizer_bank_account_id: number;
   amount: number;
+  ticket_sales_amount?: number;
+  tax_amount?: number;
 }): Promise<ApiWithdrawal> {
   const token = getStoredToken();
   if (!token) throw new Error('Unauthenticated');
@@ -5246,6 +5269,10 @@ export async function fetchOwnerWithdrawals(params?: {
   summary?: {
     total_completed_amount: number;
     total_pending_amount: number;
+    total_completed_ticket_sales?: number;
+    total_completed_tax?: number;
+    total_pending_ticket_sales?: number;
+    total_pending_tax?: number;
     total_count: number;
   } | null;
 }> {

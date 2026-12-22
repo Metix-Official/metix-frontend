@@ -18,6 +18,7 @@ import {
   fetchWithdrawalDetail,
   fetchDashboardData,
   ApiBankAccount,
+  ApiOwnerWithdrawalSummary,
   ApiWithdrawal,
   ApiWithdrawalBalance,
   getPhotoUrl,
@@ -130,15 +131,7 @@ export default function WithdrawalManagementPage() {
   // Stats / Balance
   const [availableBalance, setAvailableBalance] = useState<number>(0);
   const [balanceSummary, setBalanceSummary] = useState<ApiWithdrawalBalance | null>(null);
-  const [ownerSummary, setOwnerSummary] = useState<{
-    total_completed_amount: number;
-    total_pending_amount: number;
-    total_completed_ticket_sales?: number;
-    total_completed_tax?: number;
-    total_pending_ticket_sales?: number;
-    total_pending_tax?: number;
-    total_count: number;
-  } | null>(null);
+  const [ownerSummary, setOwnerSummary] = useState<ApiOwnerWithdrawalSummary | null>(null);
   const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>([]);
   const [withdrawals, setWithdrawals] = useState<ApiWithdrawal[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -459,6 +452,20 @@ export default function WithdrawalManagementPage() {
       });
     }
   };
+
+  // Derived Owner Platform-Wide Allocation Metrics (93% Hak EO Tiket, Pajak 5%, 7% Keuntungan Aplikasi Terkunci)
+  const ownerBalanceSource = ownerSummary?.balance ?? ownerSummary;
+  const ownerTicketSalesGross = ownerBalanceSource?.ticket_sales_gross ?? 0;
+  const ownerReservePercent = ownerBalanceSource?.platform_reserve_percentage ?? PLATFORM_RESERVE_PERCENT_DEFAULT;
+  const ownerReserveAmount =
+    ownerBalanceSource?.platform_reserve_amount ??
+    (ownerTicketSalesGross > 0 ? Math.ceil((ownerTicketSalesGross * ownerReservePercent) / 100) : 0);
+  const ownerTicketEntitlement =
+    ownerBalanceSource?.ticket_sales_entitlement ?? Math.max(0, ownerTicketSalesGross - ownerReserveAmount);
+  const ownerAvailableTicketSales = ownerBalanceSource?.available_ticket_sales_balance ?? 0;
+  const ownerTaxPercent = ownerBalanceSource?.tax_percentage ?? TAX_PERCENT_DEFAULT;
+  const ownerTaxTotal = ownerBalanceSource?.tax_total ?? 0;
+  const ownerAvailableTax = ownerBalanceSource?.available_tax_balance ?? 0;
 
   // Derived EO Fund Split Metrics (93% Penjualan Tiket + Pajak 5%, 7% wajib disisakan untuk keuntungan aplikasi)
   const ticketSalesGross = balanceSummary?.ticket_sales_gross ?? balanceSummary?.total_revenue ?? 0;
@@ -880,86 +887,142 @@ export default function WithdrawalManagementPage() {
         {/* Summary Stat Metric Cards (Owner vs EO) */}
         {isOwnerRole ? (
           /* OWNER STAT CARDS: Tailored for Owner/Super Admin Console */
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {/* Card 1: Total Pengajuan Masuk */}
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
-              <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                Total Pengajuan Masuk
-              </span>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xl font-black text-slate-900">
-                    {totalCount} Transaksi
-                  </h4>
-                  <p className="text-[10px] text-slate-500 font-semibold">
-                    Nilai: Rp {allTotalNominal.toLocaleString('id-ID')}
-                  </p>
+          <div className="space-y-3 sm:space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              {/* Card 1: Total Pengajuan Masuk */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
+                  Total Pengajuan Masuk
+                </span>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xl font-black text-slate-900">
+                      {totalCount} Transaksi
+                    </h4>
+                    <p className="text-[10px] text-slate-500 font-semibold">
+                      Nilai: Rp {allTotalNominal.toLocaleString('id-ID')}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-blue-50 text-blue-700">
+                    <FileText className="w-5 h-5" />
+                  </div>
                 </div>
-                <div className="p-2 rounded-xl bg-blue-50 text-blue-700">
-                  <FileText className="w-5 h-5" />
+              </div>
+
+              {/* Card 2: Total Penarikan Selesai */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
+                  Pencairan Selesai (Completed)
+                </span>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xl font-black text-emerald-600">
+                      Rp {completedTotal.toLocaleString('id-ID')}
+                    </h4>
+                    <p className="text-[10px] text-emerald-700 font-semibold">
+                      {completedCount} Transaksi Berhasil
+                      {ownerSummary?.total_completed_tax !== undefined &&
+                        ` | Tiket Rp ${(ownerSummary.total_completed_ticket_sales || 0).toLocaleString('id-ID')} • Pajak 5% Rp ${(ownerSummary.total_completed_tax || 0).toLocaleString('id-ID')}`}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 3: Menunggu Verifikasi & Transfer */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
+                  Menunggu Verifikasi & Transfer
+                </span>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className={`text-xl font-black ${pendingAndProcessingCount > 0 ? 'text-amber-600' : 'text-slate-900'}`}>
+                      {pendingAndProcessingCount} Transaksi
+                    </h4>
+                    <p className="text-[10px] text-slate-500 font-semibold">
+                      {pendingList.length} Review, {processingList.length} Proses
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-amber-50 text-amber-700">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 4: Total Tiket Platform */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
+                  Total Tiket Platform
+                </span>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xl font-black text-indigo-600">
+                      Rp {availableBalance.toLocaleString('id-ID')}
+                    </h4>
+                    <p className="text-[10px] text-slate-500 font-semibold">
+                      Gross GMV Tiket Event Masuk
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-indigo-50 text-indigo-700">
+                    <Wallet className="w-5 h-5" />
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Card 2: Total Penarikan Selesai */}
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
-              <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                Pencairan Selesai (Completed)
-              </span>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xl font-black text-emerald-600">
-                    Rp {completedTotal.toLocaleString('id-ID')}
-                  </h4>
-                  <p className="text-[10px] text-emerald-700 font-semibold">
-                    {completedCount} Transaksi Berhasil
-                    {ownerSummary?.total_completed_tax !== undefined &&
-                      ` | Tiket Rp ${(ownerSummary.total_completed_ticket_sales || 0).toLocaleString('id-ID')} • Pajak 5% Rp ${(ownerSummary.total_completed_tax || 0).toLocaleString('id-ID')}`}
+            {/* Owner 3-Bucket Allocation Strip: Perhitungan Penjualan Tiket (93%), Pajak Daerah (5%), dan Keuntungan Aplikasi (7%) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-blue-50/70 border border-blue-200/90 flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-blue-700">
+                    <Ticket className="w-3.5 h-3.5" /> Hak Penjualan Tiket EO (93%)
+                  </span>
+                  <p className="text-lg font-black text-slate-900 truncate">
+                    Rp {ownerAvailableTicketSales.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[11px] text-slate-600 font-medium">
+                    Sisa siap ditarik EO • Hak 93%: Rp {ownerTicketEntitlement.toLocaleString('id-ID')} dari omzet Rp {ownerTicketSalesGross.toLocaleString('id-ID')}
                   </p>
                 </div>
-                <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700">
-                  <CheckCircle2 className="w-5 h-5" />
-                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-blue-700 border border-blue-200 shrink-0">
+                  Hak EO
+                </span>
               </div>
-            </div>
 
-            {/* Card 3: Menunggu Verifikasi & Transfer */}
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
-              <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                Menunggu Verifikasi & Transfer
-              </span>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className={`text-xl font-black ${pendingAndProcessingCount > 0 ? 'text-amber-600' : 'text-slate-900'}`}>
-                    {pendingAndProcessingCount} Transaksi
-                  </h4>
-                  <p className="text-[10px] text-slate-500 font-semibold">
-                    {pendingList.length} Review, {processingList.length} Proses
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/70 border border-amber-200/90 flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                    <Percent className="w-3.5 h-3.5" /> Saldo Pajak Daerah ({ownerTaxPercent}%)
+                  </span>
+                  <p className="text-lg font-black text-amber-900 truncate">
+                    Rp {ownerAvailableTax.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[11px] text-amber-800/80 font-medium">
+                    Sisa siap ditarik EO • Total pajak {ownerTaxPercent}% terkumpul: Rp {ownerTaxTotal.toLocaleString('id-ID')}
                   </p>
                 </div>
-                <div className="p-2 rounded-xl bg-amber-50 text-amber-700">
-                  <Clock className="w-5 h-5" />
-                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-amber-700 border border-amber-200 shrink-0">
+                  Pajak {ownerTaxPercent}%
+                </span>
               </div>
-            </div>
 
-            {/* Card 4: Total Tiket Platform */}
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
-              <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                Total Tiket Platform
-              </span>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xl font-black text-indigo-600">
-                    Rp {availableBalance.toLocaleString('id-ID')}
-                  </h4>
-                  <p className="text-[10px] text-slate-500 font-semibold">
-                    Gross GMV Tiket Event Masuk
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
+                    <Lock className="w-3.5 h-3.5 text-emerald-700" /> Keuntungan Aplikasi ({ownerReservePercent}%)
+                  </span>
+                  <p className="text-lg font-black text-emerald-900 truncate">
+                    Rp {ownerReserveAmount.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[11px] text-emerald-800/80 font-medium">
+                    Wajib disisakan {ownerReservePercent}% dari omzet tiket Rp {ownerTicketSalesGross.toLocaleString('id-ID')} (terkunci untuk platform)
                   </p>
                 </div>
-                <div className="p-2 rounded-xl bg-indigo-50 text-indigo-700">
-                  <Wallet className="w-5 h-5" />
-                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0">
+                  Terkunci
+                </span>
               </div>
             </div>
           </div>
@@ -1304,6 +1367,11 @@ export default function WithdrawalManagementPage() {
                             <span className="font-black text-slate-900 group-hover:text-blue-700 transition-colors text-xs">
                               {item.reference_number || `#WD-${item.id}`}
                             </span>
+                            {isOwnerRole && item.organizer_name && (
+                              <span className="text-[10px] font-bold text-blue-700">
+                                {item.organizer_name}
+                              </span>
+                            )}
                             <span className="text-[10px] text-slate-400 font-medium">
                               {formattedDate}
                             </span>
@@ -2343,6 +2411,70 @@ export default function WithdrawalManagementPage() {
                     );
                   })()}
                 </div>
+
+                {/* Per-EO Allocation Verification Box (93% Tiket, 5% Pajak, 7% Keuntungan Aplikasi Terkunci) */}
+                {selectedOwnerWithdrawal.organizer_balance && (() => {
+                  const eoBal = selectedOwnerWithdrawal.organizer_balance;
+                  const eoGross = eoBal.ticket_sales_gross ?? eoBal.total_revenue ?? 0;
+                  const eoReservePct = eoBal.platform_reserve_percentage ?? PLATFORM_RESERVE_PERCENT_DEFAULT;
+                  const eoReserveAmt = eoBal.platform_reserve_amount ?? Math.ceil((eoGross * eoReservePct) / 100);
+                  const eoTicketEntitlement = eoBal.ticket_sales_entitlement ?? Math.max(0, eoGross - eoReserveAmt);
+                  const eoAvailTicket = eoBal.available_ticket_sales_balance ?? 0;
+                  const eoTaxPct = eoBal.tax_percentage ?? TAX_PERCENT_DEFAULT;
+                  const eoTaxTotal = eoBal.tax_total ?? 0;
+                  const eoAvailTax = eoBal.available_tax_balance ?? 0;
+
+                  return (
+                    <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-700">
+                          Perhitungan Saldo EO{selectedOwnerWithdrawal.organizer_name ? ` — ${selectedOwnerWithdrawal.organizer_name}` : ''}
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-500">
+                          Omzet Tiket: Rp {eoGross.toLocaleString('id-ID')}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div className="rounded-xl bg-white border border-blue-200/80 p-2.5">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 block">
+                            Penjualan Tiket (93%)
+                          </span>
+                          <span className="text-sm font-black text-slate-900 block">
+                            Rp {eoAvailTicket.toLocaleString('id-ID')}
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-semibold block">
+                            Sisa dari hak Rp {eoTicketEntitlement.toLocaleString('id-ID')}
+                          </span>
+                        </div>
+
+                        <div className="rounded-xl bg-white border border-amber-200/80 p-2.5">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 block">
+                            Pajak Daerah ({eoTaxPct}%)
+                          </span>
+                          <span className="text-sm font-black text-amber-800 block">
+                            Rp {eoAvailTax.toLocaleString('id-ID')}
+                          </span>
+                          <span className="text-[10px] text-amber-700/80 font-semibold block">
+                            Sisa dari total Rp {eoTaxTotal.toLocaleString('id-ID')}
+                          </span>
+                        </div>
+
+                        <div className="rounded-xl bg-emerald-50 border border-emerald-200/90 p-2.5">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 flex items-center gap-1">
+                            <Lock className="w-3 h-3" /> Disisakan ({eoReservePct}%)
+                          </span>
+                          <span className="text-sm font-black text-emerald-900 block">
+                            Rp {eoReserveAmt.toLocaleString('id-ID')}
+                          </span>
+                          <span className="text-[10px] text-emerald-700 font-semibold block">
+                            Keuntungan aplikasi terkunci
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Bukti Transfer Display / Upload Zone */}
                 {isReadOnly ? (

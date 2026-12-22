@@ -4962,6 +4962,28 @@ export interface ApiWithdrawal {
   created_at?: string;
   updated_at?: string;
   bank_account?: ApiBankAccount;
+  organizer_balance?: ApiWithdrawalBalance | null;
+}
+
+export interface ApiOwnerWithdrawalSummary {
+  total_completed_amount: number;
+  total_pending_amount: number;
+  total_completed_ticket_sales?: number;
+  total_completed_tax?: number;
+  total_pending_ticket_sales?: number;
+  total_pending_tax?: number;
+  total_count: number;
+  balance?: ApiWithdrawalBalance | null;
+  ticket_sales_gross?: number;
+  platform_reserve_percentage?: number;
+  platform_reserve_amount?: number;
+  ticket_sales_entitlement?: number;
+  available_ticket_sales_balance?: number;
+  tax_percentage?: number;
+  tax_total?: number;
+  available_tax_balance?: number;
+  available_balance?: number;
+  total_entitlement?: number;
 }
 
 export async function fetchOrganizerBankAccounts(): Promise<ApiBankAccount[]> {
@@ -5266,15 +5288,7 @@ export async function fetchOwnerWithdrawals(params?: {
 }): Promise<{
   withdrawals: ApiWithdrawal[];
   meta?: any;
-  summary?: {
-    total_completed_amount: number;
-    total_pending_amount: number;
-    total_completed_ticket_sales?: number;
-    total_completed_tax?: number;
-    total_pending_ticket_sales?: number;
-    total_pending_tax?: number;
-    total_count: number;
-  } | null;
+  summary?: ApiOwnerWithdrawalSummary | null;
 }> {
   const token = getStoredToken();
   if (!token) return { withdrawals: [] };

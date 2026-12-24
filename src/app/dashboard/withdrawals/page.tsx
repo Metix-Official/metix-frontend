@@ -19,6 +19,7 @@ import {
   fetchDashboardData,
   ApiBankAccount,
   ApiOwnerWithdrawalSummary,
+  ApiPaymentMethodBreakdown,
   ApiWithdrawal,
   ApiWithdrawalBalance,
   getPhotoUrl,
@@ -93,7 +94,6 @@ const isPdfFile = (urlOrPath?: string | null, file?: File | null): boolean => {
   return clean.endsWith('.pdf') || clean.includes('.pdf');
 };
 
-const PLATFORM_RESERVE_PERCENT_DEFAULT = 7;
 const TAX_PERCENT_DEFAULT = 5;
 
 const resolveWithdrawalBreakdown = (item: ApiWithdrawal) => {
@@ -291,31 +291,31 @@ export default function WithdrawalManagementPage() {
           total: total,
         });
 
-        // Accurate synchronization: Saldo Siap Dicairkan = 93% Penjualan Tiket (7% wajib disisakan) + Pajak 5% - Penarikan
+        // Accurate synchronization: Saldo Siap Dicairkan = 100% Penjualan Tiket + Local Tax 5% - Penarikan (Biaya Platform riil terkunci untuk aplikasi)
         if (res.balance) {
           setAvailableBalance(res.balance.available_balance);
           setBalanceSummary(res.balance);
         } else {
-          const reserveAmount = grossRevenue > 0 ? Math.ceil((grossRevenue * PLATFORM_RESERVE_PERCENT_DEFAULT) / 100) : 0;
-          const ticketEntitlement = Math.max(0, grossRevenue - reserveAmount);
           const completedSum = list
             .filter((w) => w.status === 'COMPLETED')
             .reduce((sum, w) => sum + (w.net_amount || w.amount || 0), 0);
           const pendingSum = list
             .filter((w) => w.status === 'PENDING' || w.status === 'PROCESSING')
             .reduce((sum, w) => sum + (w.net_amount || w.amount || 0), 0);
-          const fallbackAvailable = Math.max(0, ticketEntitlement - (completedSum + pendingSum));
+          const fallbackAvailable = Math.max(0, grossRevenue - (completedSum + pendingSum));
 
           setAvailableBalance(fallbackAvailable);
           setBalanceSummary({
             total_revenue: grossRevenue,
+            total_gross_collected: grossRevenue,
             total_withdrawn: completedSum,
             pending_withdrawal: pendingSum,
             available_balance: fallbackAvailable,
             ticket_sales_gross: grossRevenue,
-            platform_reserve_percentage: PLATFORM_RESERVE_PERCENT_DEFAULT,
-            platform_reserve_amount: reserveAmount,
-            ticket_sales_entitlement: ticketEntitlement,
+            platform_fee_total: 0,
+            platform_reserve_percentage: 0,
+            platform_reserve_amount: 0,
+            ticket_sales_entitlement: grossRevenue,
             ticket_sales_withdrawn: completedSum,
             ticket_sales_pending: pendingSum,
             available_ticket_sales_balance: fallbackAvailable,
@@ -324,7 +324,8 @@ export default function WithdrawalManagementPage() {
             tax_withdrawn: 0,
             tax_pending: 0,
             available_tax_balance: 0,
-            total_entitlement: ticketEntitlement,
+            total_entitlement: grossRevenue,
+            payment_method_breakdown: [],
           });
         }
       }
@@ -453,28 +454,33 @@ export default function WithdrawalManagementPage() {
     }
   };
 
-  // Derived Owner Platform-Wide Allocation Metrics (93% Hak EO Tiket, Pajak 5%, 7% Keuntungan Aplikasi Terkunci)
+  // Derived Owner Platform-Wide Allocation Metrics (100% Penjualan Tiket EO, Local Tax 5%, Biaya Platform Riil per Metode Bayar Terkunci)
   const ownerBalanceSource = ownerSummary?.balance ?? ownerSummary;
   const ownerTicketSalesGross = ownerBalanceSource?.ticket_sales_gross ?? 0;
-  const ownerReservePercent = ownerBalanceSource?.platform_reserve_percentage ?? PLATFORM_RESERVE_PERCENT_DEFAULT;
-  const ownerReserveAmount =
-    ownerBalanceSource?.platform_reserve_amount ??
-    (ownerTicketSalesGross > 0 ? Math.ceil((ownerTicketSalesGross * ownerReservePercent) / 100) : 0);
-  const ownerTicketEntitlement =
-    ownerBalanceSource?.ticket_sales_entitlement ?? Math.max(0, ownerTicketSalesGross - ownerReserveAmount);
+  const ownerPlatformFeeTotal =
+    ownerBalanceSource?.platform_fee_total ?? ownerBalanceSource?.platform_reserve_amount ?? 0;
+  const ownerPlatformFeePercent =
+    ownerBalanceSource?.platform_reserve_percentage ??
+    (ownerTicketSalesGross > 0 ? Number(((ownerPlatformFeeTotal / ownerTicketSalesGross) * 100).toFixed(2)) : 0);
+  const ownerTicketEntitlement = ownerBalanceSource?.ticket_sales_entitlement ?? ownerTicketSalesGross;
   const ownerAvailableTicketSales = ownerBalanceSource?.available_ticket_sales_balance ?? 0;
   const ownerTaxPercent = ownerBalanceSource?.tax_percentage ?? TAX_PERCENT_DEFAULT;
   const ownerTaxTotal = ownerBalanceSource?.tax_total ?? 0;
   const ownerAvailableTax = ownerBalanceSource?.available_tax_balance ?? 0;
+  const ownerTotalGrossCollected =
+    ownerBalanceSource?.total_gross_collected ??
+    ownerTicketSalesGross + ownerTaxTotal + ownerPlatformFeeTotal;
+  const ownerMethodBreakdown: ApiPaymentMethodBreakdown[] =
+    ownerBalanceSource?.payment_method_breakdown ?? [];
 
-  // Derived EO Fund Split Metrics (93% Penjualan Tiket + Pajak 5%, 7% wajib disisakan untuk keuntungan aplikasi)
+  // Derived EO Fund Split Metrics (100% Penjualan Tiket + Local Tax 5% bisa ditarik; Biaya Platform Riil terkunci untuk aplikasi)
   const ticketSalesGross = balanceSummary?.ticket_sales_gross ?? balanceSummary?.total_revenue ?? 0;
-  const platformReservePercent = balanceSummary?.platform_reserve_percentage ?? PLATFORM_RESERVE_PERCENT_DEFAULT;
-  const platformReserveAmount =
-    balanceSummary?.platform_reserve_amount ??
-    (ticketSalesGross > 0 ? Math.ceil((ticketSalesGross * platformReservePercent) / 100) : 0);
-  const ticketSalesEntitlement =
-    balanceSummary?.ticket_sales_entitlement ?? Math.max(0, ticketSalesGross - platformReserveAmount);
+  const platformFeeTotal =
+    balanceSummary?.platform_fee_total ?? balanceSummary?.platform_reserve_amount ?? 0;
+  const platformFeePercent =
+    balanceSummary?.platform_reserve_percentage ??
+    (ticketSalesGross > 0 ? Number(((platformFeeTotal / ticketSalesGross) * 100).toFixed(2)) : 0);
+  const ticketSalesEntitlement = balanceSummary?.ticket_sales_entitlement ?? ticketSalesGross;
   const availableTicketSalesBalance =
     balanceSummary?.available_ticket_sales_balance ??
     Math.max(
@@ -486,10 +492,17 @@ export default function WithdrawalManagementPage() {
   const taxPercent = balanceSummary?.tax_percentage ?? TAX_PERCENT_DEFAULT;
   const taxTotal = balanceSummary?.tax_total ?? 0;
   const availableTaxBalance = balanceSummary?.available_tax_balance ?? 0;
+  const totalGrossCollected =
+    balanceSummary?.total_gross_collected ?? ticketSalesGross + taxTotal + platformFeeTotal;
+  const eoMethodBreakdown: ApiPaymentMethodBreakdown[] =
+    balanceSummary?.payment_method_breakdown ?? [];
 
   const totalWithdrawAmount = ticketSalesAmountRaw + taxAmountRaw;
   const isTicketAmountExceeding = ticketSalesAmountRaw > availableTicketSalesBalance;
   const isTaxAmountExceeding = taxAmountRaw > availableTaxBalance;
+  const remainingTicketSalesAfter = Math.max(0, availableTicketSalesBalance - ticketSalesAmountRaw);
+  const remainingTaxAfter = Math.max(0, availableTaxBalance - taxAmountRaw);
+  const remainingTotalAfter = Math.max(0, availableBalance - totalWithdrawAmount);
 
   // Format Input Nominal Penjualan Tiket
   const handleTicketSalesAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -551,7 +564,7 @@ export default function WithdrawalManagementPage() {
 
     if (isTicketAmountExceeding) {
       setWithdrawalFormError(
-        `Nominal Penjualan Tiket melebihi batas tersedia (Maksimal Rp ${availableTicketSalesBalance.toLocaleString('id-ID')}). Sebesar ${platformReservePercent}% (Rp ${platformReserveAmount.toLocaleString('id-ID')}) wajib disisakan untuk keuntungan aplikasi.`
+        `Nominal Penjualan Tiket melebihi batas tersedia (Maksimal Rp ${availableTicketSalesBalance.toLocaleString('id-ID')}). Biaya Platform sebesar Rp ${platformFeeTotal.toLocaleString('id-ID')} terkunci sebagai hak aplikasi.`
       );
       return;
     }
@@ -972,18 +985,18 @@ export default function WithdrawalManagementPage() {
               </div>
             </div>
 
-            {/* Owner 3-Bucket Allocation Strip: Perhitungan Penjualan Tiket (93%), Pajak Daerah (5%), dan Keuntungan Aplikasi (7%) */}
+            {/* Owner 3-Bucket Allocation Strip: Penjualan Tiket (100%), Local Tax (5%), dan Biaya Platform Riil (Terkunci) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="p-3.5 sm:p-4 rounded-2xl bg-blue-50/70 border border-blue-200/90 flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-blue-700">
-                    <Ticket className="w-3.5 h-3.5" /> Hak Penjualan Tiket EO (93%)
+                    <Ticket className="w-3.5 h-3.5" /> Hak Penjualan Tiket EO (100%)
                   </span>
                   <p className="text-lg font-black text-slate-900 truncate">
                     Rp {ownerAvailableTicketSales.toLocaleString('id-ID')}
                   </p>
                   <p className="text-[11px] text-slate-600 font-medium">
-                    Sisa siap ditarik EO • Hak 93%: Rp {ownerTicketEntitlement.toLocaleString('id-ID')} dari omzet Rp {ownerTicketSalesGross.toLocaleString('id-ID')}
+                    Sisa siap ditarik EO • Total penjualan tiket: Rp {ownerTicketEntitlement.toLocaleString('id-ID')}
                   </p>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-blue-700 border border-blue-200 shrink-0">
@@ -994,13 +1007,13 @@ export default function WithdrawalManagementPage() {
               <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/70 border border-amber-200/90 flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
-                    <Percent className="w-3.5 h-3.5" /> Saldo Pajak Daerah ({ownerTaxPercent}%)
+                    <Percent className="w-3.5 h-3.5" /> Saldo Local Tax ({ownerTaxPercent}%)
                   </span>
                   <p className="text-lg font-black text-amber-900 truncate">
                     Rp {ownerAvailableTax.toLocaleString('id-ID')}
                   </p>
                   <p className="text-[11px] text-amber-800/80 font-medium">
-                    Sisa siap ditarik EO • Total pajak {ownerTaxPercent}% terkumpul: Rp {ownerTaxTotal.toLocaleString('id-ID')}
+                    Sisa siap ditarik EO • Total Local Tax {ownerTaxPercent}%: Rp {ownerTaxTotal.toLocaleString('id-ID')}
                   </p>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-amber-700 border border-amber-200 shrink-0">
@@ -1011,13 +1024,13 @@ export default function WithdrawalManagementPage() {
               <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
-                    <Lock className="w-3.5 h-3.5 text-emerald-700" /> Keuntungan Aplikasi ({ownerReservePercent}%)
+                    <Lock className="w-3.5 h-3.5 text-emerald-700" /> Biaya Platform / Hak Aplikasi
                   </span>
                   <p className="text-lg font-black text-emerald-900 truncate">
-                    Rp {ownerReserveAmount.toLocaleString('id-ID')}
+                    Rp {ownerPlatformFeeTotal.toLocaleString('id-ID')}
                   </p>
                   <p className="text-[11px] text-emerald-800/80 font-medium">
-                    Wajib disisakan {ownerReservePercent}% dari omzet tiket Rp {ownerTicketSalesGross.toLocaleString('id-ID')} (terkunci untuk platform)
+                    Riil per metode bayar (~{ownerPlatformFeePercent}%) • Total Bruto: Rp {ownerTotalGrossCollected.toLocaleString('id-ID')}
                   </p>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0">
@@ -1025,6 +1038,88 @@ export default function WithdrawalManagementPage() {
                 </span>
               </div>
             </div>
+
+            {/* Rincian Biaya Platform & Local Tax per Metode Bayar (Owner View) */}
+            {ownerMethodBreakdown.length > 0 && (
+              <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                      <Receipt className="w-4 h-4 text-blue-600" />
+                      <span>Rincian Biaya Platform &amp; Local Tax per Metode Bayar (Seluruh EO)</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      Perhitungan otomatis dari setiap transaksi PAID: Penjualan Tiket (100% Hak EO) + Local Tax 5% + Biaya Platform riil sesuai metode bayar.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-700 min-w-[680px]">
+                    <thead className="bg-slate-50 text-slate-500 text-[10px] font-extrabold uppercase tracking-wider border-b border-slate-200/80">
+                      <tr>
+                        <th className="py-2 px-3 rounded-l-xl">Metode Bayar</th>
+                        <th className="py-2 px-3 text-center">Order / Tiket</th>
+                        <th className="py-2 px-3 text-right">Penjualan Tiket (100%)</th>
+                        <th className="py-2 px-3 text-right">Local Tax (5%)</th>
+                        <th className="py-2 px-3 text-right">Biaya Platform (Terkunci)</th>
+                        <th className="py-2 px-3 text-right rounded-r-xl">Total Bayar Pembeli</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {ownerMethodBreakdown.map((row) => (
+                        <tr key={row.key} className="hover:bg-slate-50/70">
+                          <td className="py-2 px-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-extrabold text-slate-900">{row.label}</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold">
+                                {row.fee_rule}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2 px-3 text-center font-semibold text-slate-600">
+                            {row.orders_count} order / {row.tickets_count} tiket
+                          </td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-900">
+                            Rp {row.ticket_sales.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-bold text-amber-700">
+                            Rp {row.local_tax.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-bold text-emerald-700">
+                            Rp {row.platform_fee.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-black text-slate-900">
+                            Rp {row.gross_total.toLocaleString('id-ID')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-slate-50 border-t border-slate-200 font-black text-slate-900">
+                      <tr>
+                        <td className="py-2.5 px-3 rounded-l-xl">TOTAL</td>
+                        <td className="py-2.5 px-3 text-center text-[11px] font-bold text-slate-600">
+                          {ownerMethodBreakdown.reduce((s, r) => s + r.orders_count, 0)} order /{' '}
+                          {ownerMethodBreakdown.reduce((s, r) => s + r.tickets_count, 0)} tiket
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-blue-700">
+                          Rp {ownerTicketSalesGross.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-amber-800">
+                          Rp {ownerTaxTotal.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-emerald-800">
+                          Rp {ownerPlatformFeeTotal.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right rounded-r-xl">
+                          Rp {ownerTotalGrossCollected.toLocaleString('id-ID')}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           /* EO STAT CARDS: Tailored for Event Organizers */
@@ -1040,7 +1135,7 @@ export default function WithdrawalManagementPage() {
                       Rp {availableBalance.toLocaleString('id-ID')}
                     </h4>
                     <p className="text-[10px] text-slate-500 font-semibold truncate">
-                      Tiket 93%: Rp {availableTicketSalesBalance.toLocaleString('id-ID')} | Pajak {taxPercent}%: Rp {availableTaxBalance.toLocaleString('id-ID')}
+                      Tiket: Rp {availableTicketSalesBalance.toLocaleString('id-ID')} | Pajak {taxPercent}%: Rp {availableTaxBalance.toLocaleString('id-ID')}
                     </p>
                   </div>
                   <div className="p-1.5 rounded-xl bg-blue-50 text-blue-700 shrink-0">
@@ -1108,18 +1203,18 @@ export default function WithdrawalManagementPage() {
               </div>
             </div>
 
-            {/* 3-Bucket Allocation Strip: Penjualan Tiket (93%), Pajak 5%, dan Keuntungan Aplikasi 7% (Wajib Disisakan) */}
+            {/* 3-Bucket Allocation Strip: Penjualan Tiket (100%), Local Tax 5%, dan Biaya Platform Riil (Terkunci) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="p-3.5 sm:p-4 rounded-2xl bg-blue-50/70 border border-blue-200/90 flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-blue-700">
-                    <Ticket className="w-3.5 h-3.5" /> Saldo Penjualan Tiket (93%)
+                    <Ticket className="w-3.5 h-3.5" /> Saldo Penjualan Tiket (100%)
                   </span>
                   <p className="text-lg font-black text-slate-900 truncate">
                     Rp {availableTicketSalesBalance.toLocaleString('id-ID')}
                   </p>
                   <p className="text-[11px] text-slate-600 font-medium">
-                    Hak EO Rp {ticketSalesEntitlement.toLocaleString('id-ID')} dari omzet Rp {ticketSalesGross.toLocaleString('id-ID')}
+                    Hak EO 100% dari penjualan tiket Rp {ticketSalesGross.toLocaleString('id-ID')}
                   </p>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-blue-700 border border-blue-200 shrink-0">
@@ -1130,13 +1225,13 @@ export default function WithdrawalManagementPage() {
               <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/70 border border-amber-200/90 flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
-                    <Percent className="w-3.5 h-3.5" /> Saldo Pajak Daerah ({taxPercent}%)
+                    <Percent className="w-3.5 h-3.5" /> Saldo Local Tax ({taxPercent}%)
                   </span>
                   <p className="text-lg font-black text-amber-900 truncate">
                     Rp {availableTaxBalance.toLocaleString('id-ID')}
                   </p>
                   <p className="text-[11px] text-amber-800/80 font-medium">
-                    Total pajak {taxPercent}% terkumpul: Rp {taxTotal.toLocaleString('id-ID')}
+                    Total Local Tax {taxPercent}% terkumpul: Rp {taxTotal.toLocaleString('id-ID')}
                   </p>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-amber-700 border border-amber-200 shrink-0">
@@ -1147,13 +1242,13 @@ export default function WithdrawalManagementPage() {
               <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-100/90 border border-slate-200 flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
-                    <Lock className="w-3.5 h-3.5 text-slate-700" /> Keuntungan Aplikasi ({platformReservePercent}%)
+                    <Lock className="w-3.5 h-3.5 text-slate-700" /> Biaya Platform (Hak Aplikasi)
                   </span>
                   <p className="text-lg font-black text-slate-700 truncate">
-                    Rp {platformReserveAmount.toLocaleString('id-ID')}
+                    Rp {platformFeeTotal.toLocaleString('id-ID')}
                   </p>
                   <p className="text-[11px] text-slate-500 font-medium">
-                    Wajib disisakan dari penjualan tiket (tidak dapat ditarik EO)
+                    Dihitung riil sesuai metode bayar (~{platformFeePercent}%) • Total Bruto: Rp {totalGrossCollected.toLocaleString('id-ID')}
                   </p>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-200 text-slate-700 border border-slate-300 shrink-0">
@@ -1161,6 +1256,88 @@ export default function WithdrawalManagementPage() {
                 </span>
               </div>
             </div>
+
+            {/* Rincian Biaya Platform & Local Tax per Metode Bayar (EO View) */}
+            {eoMethodBreakdown.length > 0 && (
+              <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                      <Receipt className="w-4 h-4 text-blue-600" />
+                      <span>Rincian Biaya Platform &amp; Local Tax per Metode Bayar</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      Penjualan Tiket (100%) dan Local Tax 5% adalah hak yang bisa ditarik EO, sedangkan Biaya Platform sesuai metode bayar otomatis tersisa untuk aplikasi.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-700 min-w-[680px]">
+                    <thead className="bg-slate-50 text-slate-500 text-[10px] font-extrabold uppercase tracking-wider border-b border-slate-200/80">
+                      <tr>
+                        <th className="py-2 px-3 rounded-l-xl">Metode Bayar</th>
+                        <th className="py-2 px-3 text-center">Order / Tiket</th>
+                        <th className="py-2 px-3 text-right">Penjualan Tiket (100%)</th>
+                        <th className="py-2 px-3 text-right">Local Tax (5%)</th>
+                        <th className="py-2 px-3 text-right">Biaya Platform (Terkunci)</th>
+                        <th className="py-2 px-3 text-right rounded-r-xl">Total Bayar Pembeli</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {eoMethodBreakdown.map((row) => (
+                        <tr key={row.key} className="hover:bg-slate-50/70">
+                          <td className="py-2 px-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-extrabold text-slate-900">{row.label}</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold">
+                                {row.fee_rule}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2 px-3 text-center font-semibold text-slate-600">
+                            {row.orders_count} order / {row.tickets_count} tiket
+                          </td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-900">
+                            Rp {row.ticket_sales.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-bold text-amber-700">
+                            Rp {row.local_tax.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-600">
+                            Rp {row.platform_fee.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-black text-slate-900">
+                            Rp {row.gross_total.toLocaleString('id-ID')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-slate-50 border-t border-slate-200 font-black text-slate-900">
+                      <tr>
+                        <td className="py-2.5 px-3 rounded-l-xl">TOTAL</td>
+                        <td className="py-2.5 px-3 text-center text-[11px] font-bold text-slate-600">
+                          {eoMethodBreakdown.reduce((s, r) => s + r.orders_count, 0)} order /{' '}
+                          {eoMethodBreakdown.reduce((s, r) => s + r.tickets_count, 0)} tiket
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-blue-700">
+                          Rp {ticketSalesGross.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-amber-800">
+                          Rp {taxTotal.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-700">
+                          Rp {platformFeeTotal.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right rounded-r-xl">
+                          Rp {totalGrossCollected.toLocaleString('id-ID')}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1696,7 +1873,7 @@ export default function WithdrawalManagementPage() {
               </button>
               <h3 className="text-lg font-extrabold tracking-tight">Form Pengajuan Penarikan Dana</h3>
               <p className="text-xs text-blue-100 font-medium">
-                Tentukan rekening bank tujuan dan nominal Penjualan Tiket (93%) serta Pajak {taxPercent}% yang ingin Anda cairkan.
+                Tentukan rekening tujuan dan nominal Penjualan Tiket (100%) serta Local Tax {taxPercent}% yang ingin Anda cairkan.
               </p>
             </div>
 
@@ -1746,12 +1923,12 @@ export default function WithdrawalManagementPage() {
                   )}
                 </div>
 
-                {/* Alokasi Saldo & Ketentuan 7% Keuntungan Aplikasi */}
+                {/* Alokasi Saldo Riil: 100% Penjualan Tiket, Local Tax 5%, dan Biaya Platform Riil Terkunci */}
                 <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div className="rounded-xl bg-white border border-blue-200/80 p-2.5">
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 block">
-                        Penjualan Tiket (93%)
+                        Penjualan Tiket (100%)
                       </span>
                       <span className="text-sm font-black text-slate-900">
                         Rp {availableTicketSalesBalance.toLocaleString('id-ID')}
@@ -1759,7 +1936,7 @@ export default function WithdrawalManagementPage() {
                     </div>
                     <div className="rounded-xl bg-white border border-amber-200/80 p-2.5">
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 block">
-                        Pajak Daerah ({taxPercent}%)
+                        Local Tax ({taxPercent}%)
                       </span>
                       <span className="text-sm font-black text-amber-800">
                         Rp {availableTaxBalance.toLocaleString('id-ID')}
@@ -1767,22 +1944,61 @@ export default function WithdrawalManagementPage() {
                     </div>
                     <div className="rounded-xl bg-slate-100 border border-slate-300/80 p-2.5">
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1">
-                        <Lock className="w-3 h-3" /> Disisakan ({platformReservePercent}%)
+                        <Lock className="w-3 h-3" /> Biaya Platform
                       </span>
                       <span className="text-sm font-black text-slate-700">
-                        Rp {platformReserveAmount.toLocaleString('id-ID')}
+                        Rp {platformFeeTotal.toLocaleString('id-ID')}
                       </span>
                     </div>
                   </div>
                   <p className="text-[11px] text-slate-600 font-medium leading-relaxed">
-                    EO hanya dapat mencairkan <strong className="text-slate-900">Penjualan Tiket (maks. 93%)</strong> dan{' '}
-                    <strong className="text-amber-800">Pajak {taxPercent}%</strong>. Sebesar{' '}
-                    <strong className="text-slate-900">{platformReservePercent}% (Rp {platformReserveAmount.toLocaleString('id-ID')})</strong>{' '}
-                    wajib disisakan untuk keuntungan aplikasi ticketing.
+                    Dari total bayar pembeli <strong className="text-slate-900">Rp {totalGrossCollected.toLocaleString('id-ID')}</strong>, EO dapat mencairkan{' '}
+                    <strong className="text-blue-700">100% Penjualan Tiket</strong> dan{' '}
+                    <strong className="text-amber-800">Local Tax {taxPercent}%</strong>. Biaya Platform riil per metode bayar sebesar{' '}
+                    <strong className="text-slate-900">Rp {platformFeeTotal.toLocaleString('id-ID')}</strong> otomatis terkunci untuk aplikasi.
                   </p>
+
+                  {eoMethodBreakdown.length > 0 && (
+                    <details className="pt-1 border-t border-slate-200/80 text-[11px]">
+                      <summary className="font-extrabold text-blue-700 hover:text-blue-800 cursor-pointer select-none">
+                        Lihat rincian Biaya Platform &amp; Local Tax per Metode Bayar ({eoMethodBreakdown.length} metode)
+                      </summary>
+                      <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                        <table className="w-full text-left text-[11px] text-slate-700">
+                          <thead className="bg-slate-50 text-[10px] uppercase font-extrabold text-slate-500 border-b border-slate-200">
+                            <tr>
+                              <th className="py-1.5 px-2">Metode</th>
+                              <th className="py-1.5 px-2 text-right">Tiket</th>
+                              <th className="py-1.5 px-2 text-right">Tax 5%</th>
+                              <th className="py-1.5 px-2 text-right">Platform</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {eoMethodBreakdown.map((row) => (
+                              <tr key={row.key}>
+                                <td className="py-1.5 px-2 font-bold text-slate-800">
+                                  {row.label}{' '}
+                                  <span className="text-[10px] font-semibold text-slate-400">({row.fee_rule})</span>
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-bold text-slate-900">
+                                  Rp {row.ticket_sales.toLocaleString('id-ID')}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-bold text-amber-700">
+                                  Rp {row.local_tax.toLocaleString('id-ID')}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-bold text-slate-600">
+                                  Rp {row.platform_fee.toLocaleString('id-ID')}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
+                  )}
                 </div>
 
-                {/* Input 1: Nominal Penarikan Penjualan Tiket (93%) */}
+                {/* Input 1: Nominal Penarikan Penjualan Tiket (100%) */}
                 <div className="space-y-2 rounded-2xl border border-blue-100 bg-blue-50/30 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                     <label className="font-extrabold text-slate-800 flex items-center gap-1.5">
@@ -1819,7 +2035,7 @@ export default function WithdrawalManagementPage() {
                     <p className="text-[11px] font-bold text-rose-600 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        Melebihi saldo Penjualan Tiket (maks. Rp {availableTicketSalesBalance.toLocaleString('id-ID')}). {platformReservePercent}% wajib disisakan untuk keuntungan aplikasi.
+                        Melebihi saldo Penjualan Tiket (maks. Rp {availableTicketSalesBalance.toLocaleString('id-ID')}). Biaya Platform (Rp {platformFeeTotal.toLocaleString('id-ID')}) terkunci untuk aplikasi.
                       </span>
                     </p>
                   )}
@@ -1831,7 +2047,7 @@ export default function WithdrawalManagementPage() {
                         onClick={() => handleSelectTicketSalesAmount(availableTicketSalesBalance)}
                         className="px-2.5 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 text-[11px] font-black border border-blue-300 transition-colors cursor-pointer"
                       >
-                        Tarik Semua Tiket (93%)
+                        Tarik Semua Tiket
                       </button>
                     )}
                     {ticketSalesAmountRaw > 0 && (
@@ -1846,12 +2062,12 @@ export default function WithdrawalManagementPage() {
                   </div>
                 </div>
 
-                {/* Input 2: Nominal Penarikan Pajak 5% */}
+                {/* Input 2: Nominal Penarikan Local Tax 5% */}
                 <div className="space-y-2 rounded-2xl border border-amber-200/80 bg-amber-50/40 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                     <label className="font-extrabold text-slate-800 flex items-center gap-1.5">
                       <Percent className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Penarikan Pajak Daerah {taxPercent}% (Rp)</span>
+                      <span>Penarikan Local Tax {taxPercent}% (Rp)</span>
                     </label>
                     <span className="font-bold text-slate-500">
                       Siap:{' '}
@@ -1884,7 +2100,7 @@ export default function WithdrawalManagementPage() {
                     <p className="text-[11px] font-bold text-rose-600 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        Melebihi saldo Pajak {taxPercent}% tersedia (maks. Rp {availableTaxBalance.toLocaleString('id-ID')}).
+                        Melebihi saldo Local Tax {taxPercent}% tersedia (maks. Rp {availableTaxBalance.toLocaleString('id-ID')}).
                       </span>
                     </p>
                   )}
@@ -1911,13 +2127,13 @@ export default function WithdrawalManagementPage() {
                       </>
                     ) : (
                       <span className="text-[11px] text-amber-800/80 font-medium">
-                        Saldo pajak {taxPercent}% akan terisi otomatis dari transaksi tiket berbayar yang dikenakan pajak.
+                        Saldo Local Tax {taxPercent}% akan terisi otomatis dari transaksi tiket berbayar yang dikenakan pajak.
                       </span>
                     )}
                   </div>
                 </div>
 
-                {/* One-click withdraw all allowed funds (93% Tiket + 5% Pajak, leaving 7% locked) */}
+                {/* One-click withdraw all allowed funds (100% Tiket + Local Tax 5%, leaving Biaya Platform locked) */}
                 {availableBalance > 0 && (
                   <button
                     type="button"
@@ -1926,41 +2142,63 @@ export default function WithdrawalManagementPage() {
                   >
                     <Wallet className="w-3.5 h-3.5" />
                     <span>
-                      Tarik Semua Saldo Siap (Tiket 93% + Pajak {taxPercent}% = Rp {availableBalance.toLocaleString('id-ID')})
+                      Tarik Semua Saldo Siap (Tiket + Local Tax {taxPercent}% = Rp {availableBalance.toLocaleString('id-ID')})
                     </span>
                   </button>
                 )}
 
-                {/* Financial Calculation Breakdown Table */}
+                {/* Live Financial Calculation Breakdown Table */}
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
+                  <div className="flex items-center justify-between text-slate-500 font-medium">
+                    <span>Total Bayar Pembeli (Bruto)</span>
+                    <span className="font-bold text-slate-700">
+                      Rp {totalGrossCollected.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-500 font-medium pb-2 border-b border-slate-200/80">
+                    <span className="inline-flex items-center gap-1">
+                      <Lock className="w-3 h-3" /> Biaya Platform (~{platformFeePercent}% — Hak Aplikasi)
+                    </span>
+                    <span className="font-bold text-slate-700">
+                      Rp {platformFeeTotal.toLocaleString('id-ID')} (Terkunci)
+                    </span>
+                  </div>
                   <div className="flex items-center justify-between text-slate-600 font-medium">
-                    <span>Penarikan Penjualan Tiket (Maks. 93%)</span>
+                    <span>
+                      Penarikan Penjualan Tiket{' '}
+                      <span className="text-[10px] text-slate-400">
+                        (Sisa: Rp {remainingTicketSalesAfter.toLocaleString('id-ID')})
+                      </span>
+                    </span>
                     <span className="font-bold text-slate-900">
                       Rp {ticketSalesAmountRaw.toLocaleString('id-ID')}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-slate-600 font-medium">
-                    <span>Penarikan Pajak Daerah ({taxPercent}%)</span>
+                    <span>
+                      Penarikan Local Tax ({taxPercent}%){' '}
+                      <span className="text-[10px] text-slate-400">
+                        (Sisa: Rp {remainingTaxAfter.toLocaleString('id-ID')})
+                      </span>
+                    </span>
                     <span className="font-bold text-amber-700">
                       Rp {taxAmountRaw.toLocaleString('id-ID')}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-slate-500 font-medium">
-                    <span className="inline-flex items-center gap-1">
-                      <Lock className="w-3 h-3" /> Disisakan untuk Keuntungan Aplikasi ({platformReservePercent}%)
-                    </span>
-                    <span className="font-bold text-slate-700">
-                      Rp {platformReserveAmount.toLocaleString('id-ID')} (Terkunci)
-                    </span>
-                  </div>
                   <div className="flex items-center justify-between text-slate-600 font-medium">
-                    <span>Biaya Admin Transaksi</span>
+                    <span>Biaya Admin Transfer Bank</span>
                     <span className="font-bold text-emerald-600">Rp 0 (Bebas Biaya)</span>
                   </div>
                   <div className="pt-2 border-t border-slate-200 flex items-center justify-between font-black text-slate-900 text-sm">
-                    <span>Total Net Diterima</span>
+                    <span>Total Net Diterima EO</span>
                     <span className="text-blue-700">
                       Rp {totalWithdrawAmount.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 font-semibold">
+                    <span>Sisa Saldo EO Setelah Pengajuan Ini</span>
+                    <span className="text-slate-700 font-bold">
+                      Rp {remainingTotalAfter.toLocaleString('id-ID')}
                     </span>
                   </div>
                 </div>
@@ -1992,16 +2230,16 @@ export default function WithdrawalManagementPage() {
                       <Loader2 className="w-4 h-4 animate-spin" /> Mengirim Pengajuan...
                     </>
                   ) : isTicketAmountExceeding ? (
-                    'Melebihi Batas Penjualan Tiket (93%)'
+                    'Melebihi Saldo Penjualan Tiket'
                   ) : isTaxAmountExceeding ? (
-                    `Melebihi Batas Pajak ${taxPercent}%`
+                    `Melebihi Saldo Local Tax ${taxPercent}%`
                   ) : totalWithdrawAmount > availableBalance && availableBalance < 10000 ? (
                     'Saldo Habis / Rp 0'
                   ) : totalWithdrawAmount > availableBalance ? (
                     'Saldo Tidak Cukup'
                   ) : (
                     <>
-                      <Send className="w-4 h-4" /> Konfirmasi & Kirim Pengajuan
+                      <Send className="w-4 h-4" /> Konfirmasi &amp; Kirim Pengajuan
                     </>
                   )}
                 </button>
@@ -2412,17 +2650,21 @@ export default function WithdrawalManagementPage() {
                   })()}
                 </div>
 
-                {/* Per-EO Allocation Verification Box (93% Tiket, 5% Pajak, 7% Keuntungan Aplikasi Terkunci) */}
+                {/* Per-EO Allocation Verification Box (100% Tiket, Local Tax 5%, Biaya Platform Riil Terkunci) */}
                 {selectedOwnerWithdrawal.organizer_balance && (() => {
                   const eoBal = selectedOwnerWithdrawal.organizer_balance;
                   const eoGross = eoBal.ticket_sales_gross ?? eoBal.total_revenue ?? 0;
-                  const eoReservePct = eoBal.platform_reserve_percentage ?? PLATFORM_RESERVE_PERCENT_DEFAULT;
-                  const eoReserveAmt = eoBal.platform_reserve_amount ?? Math.ceil((eoGross * eoReservePct) / 100);
-                  const eoTicketEntitlement = eoBal.ticket_sales_entitlement ?? Math.max(0, eoGross - eoReserveAmt);
+                  const eoPlatformFee = eoBal.platform_fee_total ?? eoBal.platform_reserve_amount ?? 0;
+                  const eoPlatformPct =
+                    eoBal.platform_reserve_percentage ??
+                    (eoGross > 0 ? Number(((eoPlatformFee / eoGross) * 100).toFixed(2)) : 0);
+                  const eoTicketEntitlement = eoBal.ticket_sales_entitlement ?? eoGross;
                   const eoAvailTicket = eoBal.available_ticket_sales_balance ?? 0;
                   const eoTaxPct = eoBal.tax_percentage ?? TAX_PERCENT_DEFAULT;
                   const eoTaxTotal = eoBal.tax_total ?? 0;
                   const eoAvailTax = eoBal.available_tax_balance ?? 0;
+                  const eoGrossCollected =
+                    eoBal.total_gross_collected ?? eoGross + eoTaxTotal + eoPlatformFee;
 
                   return (
                     <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
@@ -2431,26 +2673,26 @@ export default function WithdrawalManagementPage() {
                           Perhitungan Saldo EO{selectedOwnerWithdrawal.organizer_name ? ` — ${selectedOwnerWithdrawal.organizer_name}` : ''}
                         </span>
                         <span className="text-[10px] font-bold text-slate-500">
-                          Omzet Tiket: Rp {eoGross.toLocaleString('id-ID')}
+                          Bruto Pembeli: Rp {eoGrossCollected.toLocaleString('id-ID')}
                         </span>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <div className="rounded-xl bg-white border border-blue-200/80 p-2.5">
                           <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 block">
-                            Penjualan Tiket (93%)
+                            Penjualan Tiket (100%)
                           </span>
                           <span className="text-sm font-black text-slate-900 block">
                             Rp {eoAvailTicket.toLocaleString('id-ID')}
                           </span>
                           <span className="text-[10px] text-slate-500 font-semibold block">
-                            Sisa dari hak Rp {eoTicketEntitlement.toLocaleString('id-ID')}
+                            Sisa dari total Rp {eoTicketEntitlement.toLocaleString('id-ID')}
                           </span>
                         </div>
 
                         <div className="rounded-xl bg-white border border-amber-200/80 p-2.5">
                           <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 block">
-                            Pajak Daerah ({eoTaxPct}%)
+                            Local Tax ({eoTaxPct}%)
                           </span>
                           <span className="text-sm font-black text-amber-800 block">
                             Rp {eoAvailTax.toLocaleString('id-ID')}
@@ -2462,13 +2704,13 @@ export default function WithdrawalManagementPage() {
 
                         <div className="rounded-xl bg-emerald-50 border border-emerald-200/90 p-2.5">
                           <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 flex items-center gap-1">
-                            <Lock className="w-3 h-3" /> Disisakan ({eoReservePct}%)
+                            <Lock className="w-3 h-3" /> Biaya Platform (~{eoPlatformPct}%)
                           </span>
                           <span className="text-sm font-black text-emerald-900 block">
-                            Rp {eoReserveAmt.toLocaleString('id-ID')}
+                            Rp {eoPlatformFee.toLocaleString('id-ID')}
                           </span>
                           <span className="text-[10px] text-emerald-700 font-semibold block">
-                            Keuntungan aplikasi terkunci
+                            Hak aplikasi terkunci
                           </span>
                         </div>
                       </div>

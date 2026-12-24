@@ -4919,12 +4919,26 @@ export interface ApiBankAccount {
 
 export type WithdrawalType = 'TICKET_SALES' | 'TAX' | 'COMBINED';
 
+export interface ApiPaymentMethodBreakdown {
+  key: string;
+  label: string;
+  fee_rule: string;
+  orders_count: number;
+  tickets_count: number;
+  ticket_sales: number;
+  local_tax: number;
+  platform_fee: number;
+  gross_total: number;
+}
+
 export interface ApiWithdrawalBalance {
   total_revenue: number;
+  total_gross_collected?: number;
   total_withdrawn: number;
   pending_withdrawal: number;
   available_balance: number;
   ticket_sales_gross?: number;
+  platform_fee_total?: number;
   platform_reserve_percentage?: number;
   platform_reserve_amount?: number;
   ticket_sales_entitlement?: number;
@@ -4937,6 +4951,7 @@ export interface ApiWithdrawalBalance {
   tax_pending?: number;
   available_tax_balance?: number;
   total_entitlement?: number;
+  payment_method_breakdown?: ApiPaymentMethodBreakdown[];
 }
 
 export interface ApiWithdrawal {
@@ -4974,7 +4989,9 @@ export interface ApiOwnerWithdrawalSummary {
   total_pending_tax?: number;
   total_count: number;
   balance?: ApiWithdrawalBalance | null;
+  total_gross_collected?: number;
   ticket_sales_gross?: number;
+  platform_fee_total?: number;
   platform_reserve_percentage?: number;
   platform_reserve_amount?: number;
   ticket_sales_entitlement?: number;
@@ -4984,6 +5001,7 @@ export interface ApiOwnerWithdrawalSummary {
   available_tax_balance?: number;
   available_balance?: number;
   total_entitlement?: number;
+  payment_method_breakdown?: ApiPaymentMethodBreakdown[];
 }
 
 export async function fetchOrganizerBankAccounts(): Promise<ApiBankAccount[]> {

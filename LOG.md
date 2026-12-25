@@ -10,6 +10,27 @@ session — it records what the code cannot say for itself.
 
 ---
 
+## 2026-12-25 — Owner DOKU Settlement Gate (Pending Settlement vs Withdrawable Balance)
+
+**Did:**
+- Backend (`metix-api`):
+  - Added migration [2026_12_25_160000_add_settlement_columns_to_orders_table.php](file:///Users/lutfifahri/Developer/metix-api/database/migrations/2026_12_25_160000_add_settlement_columns_to_orders_table.php) adding `settlement_status` (default `PENDING_SETTLEMENT`), `settled_at`, `settled_by`, and `settlement_note` on `orders`, backfilling `PAID` orders prior to `2026-12-24 00:00:00` as `SETTLED` and keeping orders from 24 Dec onwards in `PENDING_SETTLEMENT`.
+  - Updated [Order.php](file:///Users/lutfifahri/Developer/metix-api/app/Models/Order.php), [WithdrawalService.php](file:///Users/lutfifahri/Developer/metix-api/app/Services/Organizer/WithdrawalService.php), [OwnerWithdrawalController.php](file:///Users/lutfifahri/Developer/metix-api/app/Http/Controllers/Api/V1/Owner/OwnerWithdrawalController.php), [EoDashboardService.php](file:///Users/lutfifahri/Developer/metix-api/app/Services/Dashboard/EoDashboardService.php), and [routes/api.php](file:///Users/lutfifahri/Developer/metix-api/routes/api.php):
+    - Restricted EO withdrawable balance (`available_balance`, `available_ticket_sales_balance`, `available_tax_balance`) strictly to `SETTLED` orders while surfacing net `pending_settlement_balance` separately.
+    - Added Owner endpoints `GET /api/v1/owner/settlements/pending` (grouped by date + EO) and `POST /api/v1/owner/settlements/confirm` (1-click per-date or settle-all confirmation with row locks).
+  - Updated [WithdrawalTest.php](file:///Users/lutfifahri/Developer/metix-api/tests/Feature/Api/V1/WithdrawalTest.php) covering settlement hold, blocked withdrawals on unsettled orders, and Owner 1-click settlement confirmation (26 PHPUnit tests, 287 assertions passed).
+- Frontend (`metix-frontend`):
+  - Added `ApiPendingSettlementBatch`, `fetchOwnerPendingSettlements`, and `confirmOwnerSettlement` in [src/lib/api.ts](file:///Users/lutfifahri/Developer/metix-frontend/src/lib/api.ts).
+  - Updated [src/app/dashboard/withdrawals/page.tsx](file:///Users/lutfifahri/Developer/metix-frontend/src/app/dashboard/withdrawals/page.tsx) with Owner's **Konfirmasi Dana Masuk dari DOKU (Settlement ke ATM)** panel + confirmation modal, and EO's **Menunggu Settlement Pembayaran** card + modal notice.
+
+**Why:**
+- DOKU Checkout only sends payment `SUCCESS` webhooks and settles funds to Owner's bank/ATM on T+1/T+2 business days (delayed further on national holidays). Gating withdrawable EO balance behind Owner's 1-click ATM receipt confirmation guarantees EO can never withdraw funds that have not yet arrived in Owner's bank account.
+
+**Watch out:**
+- Must run `php artisan migrate --force` on VPS (`/var/www/metix-api`) so orders before 2026-12-24 are backfilled `SETTLED` and orders from 2026-12-24 onwards enter `PENDING_SETTLEMENT`.
+
+---
+
 ## 2026-12-25 — Split Withdrawal with 100% Ticket Sales, 5% Local Tax & Real Payment-Method Platform Fee Breakdown
 
 **Did:**

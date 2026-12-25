@@ -4951,6 +4951,19 @@ export interface ApiWithdrawalBalance {
   tax_pending?: number;
   available_tax_balance?: number;
   total_entitlement?: number;
+  settled_ticket_sales?: number;
+  settled_tax_total?: number;
+  settled_platform_fee?: number;
+  settled_gross_total?: number;
+  settled_orders_count?: number;
+  pending_settlement_ticket_sales_gross?: number;
+  pending_settlement_tax_gross?: number;
+  pending_settlement_ticket_sales?: number;
+  pending_settlement_tax?: number;
+  pending_settlement_platform_fee?: number;
+  pending_settlement_gross?: number;
+  pending_settlement_balance?: number;
+  pending_settlement_orders_count?: number;
   payment_method_breakdown?: ApiPaymentMethodBreakdown[];
 }
 
@@ -5001,7 +5014,44 @@ export interface ApiOwnerWithdrawalSummary {
   available_tax_balance?: number;
   available_balance?: number;
   total_entitlement?: number;
+  settled_ticket_sales?: number;
+  settled_tax_total?: number;
+  settled_orders_count?: number;
+  pending_settlement_ticket_sales_gross?: number;
+  pending_settlement_tax_gross?: number;
+  pending_settlement_ticket_sales?: number;
+  pending_settlement_tax?: number;
+  pending_settlement_platform_fee?: number;
+  pending_settlement_gross?: number;
+  pending_settlement_balance?: number;
+  pending_settlement_orders_count?: number;
   payment_method_breakdown?: ApiPaymentMethodBreakdown[];
+}
+
+export interface ApiPendingSettlementBatch {
+  date: string;
+  organizer_profile_id: number;
+  organizer_name: string;
+  orders_count: number;
+  tickets_count: number;
+  ticket_sales: number;
+  local_tax: number;
+  platform_fee: number;
+  eo_total: number;
+  gross_total: number;
+}
+
+export interface ApiPendingSettlementResponse {
+  batches: ApiPendingSettlementBatch[];
+  totals: {
+    orders_count: number;
+    tickets_count: number;
+    ticket_sales: number;
+    local_tax: number;
+    platform_fee: number;
+    eo_total: number;
+    gross_total: number;
+  };
 }
 
 export async function fetchOrganizerBankAccounts(): Promise<ApiBankAccount[]> {
@@ -5420,6 +5470,88 @@ export async function rejectOwnerWithdrawal(
   }
 
   return true;
+}
+
+export async function fetchOwnerPendingSettlements(
+  organizerProfileId?: number
+): Promise<ApiPendingSettlementResponse> {
+  const empty: ApiPendingSettlementResponse = {
+    batches: [],
+    totals: {
+      orders_count: 0,
+      tickets_count: 0,
+      ticket_sales: 0,
+      local_tax: 0,
+      platform_fee: 0,
+      eo_total: 0,
+      gross_total: 0,
+    },
+  };
+
+  const token = getStoredToken();
+  if (!token) return empty;
+
+  try {
+    const url = new URL(`${API_BASE_URL}/owner/settlements/pending`);
+    if (organizerProfileId) {
+      url.searchParams.append('organizer_profile_id', String(organizerProfileId));
+    }
+
+    const response = await fetch(url.toString(), {
+      headers: getHeaders(token),
+      cache: 'no-store',
+    });
+
+    if (!response.ok) return empty;
+
+    const json = await response.json();
+    const payload = json?.data || json;
+    return {
+      batches: Array.isArray(payload?.batches) ? payload.batches : [],
+      totals: payload?.totals || empty.totals,
+    };
+  } catch (error) {
+    console.warn('Failed to fetch pending settlements:', error);
+    return empty;
+  }
+}
+
+export async function confirmOwnerSettlement(payload: {
+  date?: string;
+  organizer_profile_id?: number;
+  settle_all?: boolean;
+  note?: string;
+}): Promise<{
+  settled_orders_count: number;
+  ticket_sales: number;
+  local_tax: number;
+  platform_fee: number;
+  eo_total: number;
+  gross_total: number;
+}> {
+  const token = getStoredToken();
+  if (!token) throw new Error('Unauthenticated');
+
+  const response = await fetch(`${API_BASE_URL}/owner/settlements/confirm`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getHeaders(token),
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const errorMsg =
+      data?.message ||
+      (data?.errors ? Object.values(data.errors).flat().join(', ') : null) ||
+      'Gagal mengonfirmasi dana masuk (settlement).';
+    throw new Error(errorMsg);
+  }
+
+  return data?.data || data;
 }
 
 export interface ApiPlatformFeeItem {

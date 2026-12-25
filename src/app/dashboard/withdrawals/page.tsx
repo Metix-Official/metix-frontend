@@ -13,6 +13,8 @@ import {
   approveOwnerWithdrawal,
   completeOwnerWithdrawal,
   rejectOwnerWithdrawal,
+  fetchOwnerPendingSettlements,
+  confirmOwnerSettlement,
   getStoredUser,
   createWithdrawalRequest,
   fetchWithdrawalDetail,
@@ -20,6 +22,8 @@ import {
   ApiBankAccount,
   ApiOwnerWithdrawalSummary,
   ApiPaymentMethodBreakdown,
+  ApiPendingSettlementBatch,
+  ApiPendingSettlementResponse,
   ApiWithdrawal,
   ApiWithdrawalBalance,
   getPhotoUrl,
@@ -184,6 +188,27 @@ export default function WithdrawalManagementPage() {
   const [isSubmittingOwnerAction, setIsSubmittingOwnerAction] = useState(false);
   const [ownerActionError, setOwnerActionError] = useState<string | null>(null);
 
+  // Owner Settlement Confirmation State (DOKU -> ATM)
+  const [pendingSettlements, setPendingSettlements] = useState<ApiPendingSettlementResponse>({
+    batches: [],
+    totals: {
+      orders_count: 0,
+      tickets_count: 0,
+      ticket_sales: 0,
+      local_tax: 0,
+      platform_fee: 0,
+      eo_total: 0,
+      gross_total: 0,
+    },
+  });
+  const [confirmingSettlementTarget, setConfirmingSettlementTarget] = useState<{
+    mode: 'batch' | 'all';
+    batch?: ApiPendingSettlementBatch;
+  } | null>(null);
+  const [settlementNoteInput, setSettlementNoteInput] = useState('');
+  const [isConfirmingSettlement, setIsConfirmingSettlement] = useState(false);
+  const [settlementError, setSettlementError] = useState<string | null>(null);
+
   const handleProofFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -248,12 +273,15 @@ export default function WithdrawalManagementPage() {
       }
 
       if (isOwnerRole) {
-        // Owner View: Fetch all EO withdrawal requests
-        const res = await fetchOwnerWithdrawals({
-          status: statusFilter,
-          page: currentPage,
-          per_page: perPage,
-        });
+        // Owner View: Fetch all EO withdrawal requests + pending DOKU settlement batches
+        const [res, settlementRes] = await Promise.all([
+          fetchOwnerWithdrawals({
+            status: statusFilter,
+            page: currentPage,
+            per_page: perPage,
+          }),
+          fetchOwnerPendingSettlements(),
+        ]);
         const list = Array.isArray(res.withdrawals) ? res.withdrawals : [];
         setWithdrawals(list);
         const total = res.meta?.total ?? (res.summary?.total_count ?? list.length);
@@ -266,6 +294,7 @@ export default function WithdrawalManagementPage() {
         if (res.summary) {
           setOwnerSummary(res.summary);
         }
+        setPendingSettlements(settlementRes);
       } else {
         // EO View: Fetch Bank Accounts & Own Withdrawals
         const accounts = await fetchOrganizerBankAccounts();
@@ -498,6 +527,58 @@ export default function WithdrawalManagementPage() {
   const totalEoEntitlement = balanceSummary?.total_entitlement ?? ticketSalesEntitlement + taxTotal;
   const totalEoCommitted =
     (balanceSummary?.total_withdrawn ?? 0) + (balanceSummary?.pending_withdrawal ?? 0);
+  const pendingSettlementBalance = balanceSummary?.pending_settlement_balance ?? 0;
+  const pendingSettlementTicketSales = balanceSummary?.pending_settlement_ticket_sales ?? 0;
+  const pendingSettlementTax = balanceSummary?.pending_settlement_tax ?? 0;
+  const pendingSettlementOrdersCount = balanceSummary?.pending_settlement_orders_count ?? 0;
+
+  const formatSettlementDate = (isoDate: string) => {
+    try {
+      const [y, m, d] = isoDate.split('-').map(Number);
+      const dateObj = new Date(y, (m || 1) - 1, d || 1);
+      return dateObj.toLocaleDateString('id-ID', {
+        weekday: 'short',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      });
+    } catch {
+      return isoDate;
+    }
+  };
+
+  const handleConfirmSettlementSubmit = async () => {
+    if (!confirmingSettlementTarget) return;
+    setIsConfirmingSettlement(true);
+    setSettlementError(null);
+    try {
+      const res = await confirmOwnerSettlement(
+        confirmingSettlementTarget.mode === 'all'
+          ? {
+              settle_all: true,
+              note: settlementNoteInput.trim() || undefined,
+            }
+          : {
+              date: confirmingSettlementTarget.batch?.date,
+              organizer_profile_id: confirmingSettlementTarget.batch?.organizer_profile_id,
+              note: settlementNoteInput.trim() || undefined,
+            }
+      );
+
+      toast.success('Dana Masuk ATM Berhasil Dikonfirmasi (Settled)', {
+        description: `${res.settled_orders_count} transaksi (Hak EO Rp ${res.eo_total.toLocaleString('id-ID')}) telah dipindahkan ke Saldo Siap Dicairkan EO.`,
+      });
+
+      setConfirmingSettlementTarget(null);
+      setSettlementNoteInput('');
+      await loadData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengonfirmasi settlement.';
+      setSettlementError(msg);
+    } finally {
+      setIsConfirmingSettlement(false);
+    }
+  };
 
   const totalWithdrawAmount = ticketSalesAmountRaw + taxAmountRaw;
   const isTicketAmountExceeding = ticketSalesAmountRaw > availableTicketSalesBalance;
@@ -1041,6 +1122,117 @@ export default function WithdrawalManagementPage() {
               </div>
             </div>
 
+            {/* Panel Konfirmasi Dana Masuk dari DOKU (Settlement ke ATM) — Owner Only */}
+            <div className="rounded-2xl bg-white border border-amber-200/90 p-4 shadow-2xs space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                      <Landmark className="w-4 h-4 text-amber-600" />
+                      <span>Konfirmasi Dana Masuk dari DOKU (Settlement ke ATM)</span>
+                    </h3>
+                    {pendingSettlements.batches.length > 0 ? (
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                        {pendingSettlements.totals.orders_count} Transaksi Menunggu • Bruto Rp{' '}
+                        {pendingSettlements.totals.gross_total.toLocaleString('id-ID')}
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Semua Sudah Settled
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    Transaksi baru otomatis ditahan (tidak menambah Saldo Siap Dicairkan EO) sampai Anda klik konfirmasi setelah uang dari DOKU benar-benar masuk ke rekening/ATM.
+                  </p>
+                </div>
+
+                {pendingSettlements.batches.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettlementError(null);
+                      setSettlementNoteInput('');
+                      setConfirmingSettlementTarget({ mode: 'all' });
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition-all cursor-pointer shrink-0 flex items-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Konfirmasi Semua Masuk ATM ({pendingSettlements.totals.orders_count})</span>
+                  </button>
+                )}
+              </div>
+
+              {pendingSettlements.batches.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-700 min-w-[740px]">
+                    <thead className="bg-amber-50/70 text-slate-600 text-[10px] font-extrabold uppercase tracking-wider border-b border-amber-200/80">
+                      <tr>
+                        <th className="py-2 px-3 rounded-l-xl">Tanggal Transaksi</th>
+                        <th className="py-2 px-3">Mitra EO</th>
+                        <th className="py-2 px-3 text-center">Order / Tiket</th>
+                        <th className="py-2 px-3 text-right">Hak EO (Tiket + Pajak 5%)</th>
+                        <th className="py-2 px-3 text-right">Biaya Platform</th>
+                        <th className="py-2 px-3 text-right">Total Bruto DOKU</th>
+                        <th className="py-2 px-3 text-right rounded-r-xl">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {pendingSettlements.batches.map((batch) => (
+                        <tr key={`${batch.date}-${batch.organizer_profile_id}`} className="hover:bg-amber-50/30">
+                          <td className="py-2.5 px-3 font-extrabold text-slate-900">
+                            {formatSettlementDate(batch.date)}
+                          </td>
+                          <td className="py-2.5 px-3 font-bold text-blue-700">
+                            {batch.organizer_name}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-semibold text-slate-600">
+                            {batch.orders_count} order / {batch.tickets_count} tiket
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <div className="font-black text-slate-900">
+                              Rp {batch.eo_total.toLocaleString('id-ID')}
+                            </div>
+                            <div className="text-[10px] font-semibold text-slate-500">
+                              Tiket Rp {batch.ticket_sales.toLocaleString('id-ID')} • Pajak Rp{' '}
+                              {batch.local_tax.toLocaleString('id-ID')}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-bold text-emerald-700">
+                            Rp {batch.platform_fee.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-black text-slate-900">
+                            Rp {batch.gross_total.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettlementError(null);
+                                setSettlementNoteInput('');
+                                setConfirmingSettlementTarget({ mode: 'batch', batch });
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold transition-all cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Konfirmasi Masuk ATM</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Seluruh transaksi PAID sudah terkonfirmasi masuk ATM. Tidak ada dana tertahan menunggu settlement.
+                  </span>
+                </div>
+              )}
+            </div>
+
             {/* Rincian Biaya Platform & Local Tax per Metode Bayar (Owner View) */}
             {ownerMethodBreakdown.length > 0 && (
               <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-2xs space-y-3">
@@ -1244,6 +1436,34 @@ export default function WithdrawalManagementPage() {
               </div>
             </div>
 
+            {/* Kartu Dana Menunggu Settlement (Transaksi baru yang belum cair ke rekening platform) */}
+            {(pendingSettlementBalance > 0 || pendingSettlementOrdersCount > 0) && (
+              <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-300/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
+                      <Clock className="w-3.5 h-3.5 text-amber-700" /> Menunggu Settlement Pembayaran (Belum Bisa Ditarik)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-amber-800 border border-amber-300">
+                      {pendingSettlementOrdersCount} Transaksi Terbaru
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-amber-900/80 font-medium leading-relaxed">
+                    Pembayaran tiket sudah diterima dari pembeli dan sedang menunggu proses pencairan (settlement) ke rekening platform. Dana otomatis masuk ke Saldo Siap Dicairkan setelah dana diterima.
+                  </p>
+                </div>
+                <div className="sm:text-right shrink-0">
+                  <p className="text-lg sm:text-xl font-black text-amber-950">
+                    Rp {pendingSettlementBalance.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[10px] font-bold text-amber-800">
+                    Tiket Rp {pendingSettlementTicketSales.toLocaleString('id-ID')} • Pajak {taxPercent}% Rp{' '}
+                    {pendingSettlementTax.toLocaleString('id-ID')}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Ringkasan Rumus Sederhana Saldo Hak EO */}
             <div className="rounded-2xl bg-slate-50 border border-slate-200/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <span className="font-extrabold text-slate-700">Ringkasan Saldo Anda:</span>
@@ -1255,6 +1475,14 @@ export default function WithdrawalManagementPage() {
                 <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-emerald-700">
                   Sudah Ditarik: Rp {totalEoCommitted.toLocaleString('id-ID')}
                 </span>
+                {pendingSettlementBalance > 0 && (
+                  <>
+                    <span className="text-slate-400">−</span>
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
+                      Menunggu Settlement: Rp {pendingSettlementBalance.toLocaleString('id-ID')}
+                    </span>
+                  </>
+                )}
                 <span className="text-slate-400">=</span>
                 <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-black">
                   Sisa Siap Ditarik: Rp {availableBalance.toLocaleString('id-ID')}
@@ -1876,6 +2104,14 @@ export default function WithdrawalManagementPage() {
                     Anda dapat menarik <strong className="text-blue-700">Penjualan Tiket</strong> dan{' '}
                     <strong className="text-amber-800">Pajak {taxPercent}%</strong> secara terpisah maupun sekaligus dalam satu pengajuan.
                   </p>
+                  {pendingSettlementBalance > 0 && (
+                    <div className="pt-1.5 border-t border-slate-200/80 text-[11px] font-semibold text-amber-800 flex items-start gap-1.5">
+                      <Clock className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                      <span>
+                        Terdapat <strong>Rp {pendingSettlementBalance.toLocaleString('id-ID')}</strong> ({pendingSettlementOrdersCount} transaksi terbaru) yang masih menunggu settlement pembayaran dan belum bisa ditarik saat ini.
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Input 1: Nominal Penarikan Penjualan Tiket */}
@@ -3081,6 +3317,146 @@ export default function WithdrawalManagementPage() {
               >
                 Tutup
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL KONFIRMASI DANA MASUK ATM (OWNER SETTLEMENT) ================= */}
+      {confirmingSettlementTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-in fade-in-0">
+          <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200">
+            <div className="bg-gradient-to-r from-emerald-600 to-teal-700 p-5 text-white relative">
+              <button
+                type="button"
+                disabled={isConfirmingSettlement}
+                onClick={() => setConfirmingSettlementTarget(null)}
+                className="absolute right-4 top-4 p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-[10px] font-extrabold uppercase tracking-wider mb-1">
+                <Landmark className="w-3 h-3" /> Konfirmasi Settlement DOKU
+              </div>
+              <h3 className="text-base font-extrabold tracking-tight">
+                {confirmingSettlementTarget.mode === 'all'
+                  ? 'Konfirmasi Semua Transaksi Masuk ATM'
+                  : `Konfirmasi Transaksi ${formatSettlementDate(confirmingSettlementTarget.batch?.date || '')}`}
+              </h3>
+            </div>
+
+            {settlementError && (
+              <div className="p-3.5 bg-rose-50 border-b border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{settlementError}</span>
+              </div>
+            )}
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                {confirmingSettlementTarget.mode === 'batch' && confirmingSettlementTarget.batch ? (
+                  <>
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>Mitra EO</span>
+                      <span className="font-extrabold text-slate-900">
+                        {confirmingSettlementTarget.batch.organizer_name}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>Jumlah Transaksi</span>
+                      <span className="font-bold text-slate-900">
+                        {confirmingSettlementTarget.batch.orders_count} order ({confirmingSettlementTarget.batch.tickets_count} tiket)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>Total Bruto DOKU</span>
+                      <span className="font-black text-slate-900">
+                        Rp {confirmingSettlementTarget.batch.gross_total.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-emerald-700">
+                      <span>Biaya Platform (Hak Aplikasi)</span>
+                      <span className="font-bold">
+                        Rp {confirmingSettlementTarget.batch.platform_fee.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-sm font-black text-blue-700">
+                      <span>Masuk ke Saldo Siap EO</span>
+                      <span>Rp {confirmingSettlementTarget.batch.eo_total.toLocaleString('id-ID')}</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>Total Transaksi Menunggu</span>
+                      <span className="font-bold text-slate-900">
+                        {pendingSettlements.totals.orders_count} order ({pendingSettlements.totals.tickets_count} tiket)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>Total Bruto DOKU</span>
+                      <span className="font-black text-slate-900">
+                        Rp {pendingSettlements.totals.gross_total.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-emerald-700">
+                      <span>Biaya Platform (Hak Aplikasi)</span>
+                      <span className="font-bold">
+                        Rp {pendingSettlements.totals.platform_fee.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-sm font-black text-blue-700">
+                      <span>Masuk ke Saldo Siap EO</span>
+                      <span>Rp {pendingSettlements.totals.eo_total.toLocaleString('id-ID')}</span>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-extrabold text-slate-700 block">
+                  Catatan Settlement (Opsional)
+                </label>
+                <input
+                  type="text"
+                  disabled={isConfirmingSettlement}
+                  value={settlementNoteInput}
+                  onChange={(e) => setSettlementNoteInput(e.target.value)}
+                  placeholder="Contoh: Dana DOKU cair ke ATM BCA / Mandiri"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:bg-white focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Pastikan dana settlement dari DOKU sudah benar-benar masuk ke rekening/ATM Anda sebelum mengonfirmasi. Setelah dikonfirmasi, saldo akan langsung tersedia untuk ditarik EO.
+              </p>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isConfirmingSettlement}
+                  onClick={() => setConfirmingSettlementTarget(null)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={isConfirmingSettlement}
+                  onClick={handleConfirmSettlementSubmit}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md shadow-emerald-600/20 transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isConfirmingSettlement ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" /> Memproses...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" /> Ya, Dana Sudah Masuk ATM
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -22,9 +22,8 @@ session — it records what the code cannot say for itself.
 - Frontend (`metix-frontend`):
   - Updated [src/lib/api.ts](file:///Users/lutfifahri/Developer/metix-frontend/src/lib/api.ts) (`ApiPaymentMethodBreakdown`, `ApiWithdrawalBalance`, `ApiOwnerWithdrawalSummary`, `ApiWithdrawal`, `createWithdrawalRequest`, `fetchOwnerWithdrawals`).
   - Updated [src/app/dashboard/withdrawals/page.tsx](file:///Users/lutfifahri/Developer/metix-frontend/src/app/dashboard/withdrawals/page.tsx):
-    - Displayed 3-bucket allocation cards (100% Ticket Sales, 5% Local Tax, Real Locked Platform Fee) and a per-payment-method breakdown table on both EO and Owner views.
-    - Upgraded the EO withdrawal modal with direct `Tarik Semua Tiket` & `Tarik Semua Pajak 5%` actions, expandable per-payment-method fee breakdown, and a real-time withdrawal calculator showing buyer gross total, locked platform fees, net payout, and remaining ticket/tax balances after submission.
-    - Updated Owner history table and Approval & Transfer modal to show EO name, split category badges, and real 100% Ticket / 5% Tax / Real Platform Fee verification metrics.
+    - Kept EO view focused exclusively on EO funds: 2 balance cards (Ticket Sales + 5% Tax), a 1-line EO balance equation (`Total Hak − Sudah Ditarik = Sisa Siap Ditarik`), and a simplified withdrawal modal (direct `Tarik Semua Tiket` & `Tarik Semua Pajak 5%` controls + live remaining balance calculator) with platform fees hidden/kept automatically.
+    - Preserved full 3-bucket allocation (Ticket Sales, 5% Local Tax, Locked Platform Fee) plus the per-payment-method breakdown table and per-EO verification card exclusively on the Owner view.
 - Verified with `npx tsc --noEmit` (0 errors) and `npm run build` (34/34 routes).
 
 **Why:**

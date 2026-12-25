@@ -1133,8 +1133,8 @@ export default function WithdrawalManagementPage() {
                     </h3>
                     {pendingSettlements.batches.length > 0 ? (
                       <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
-                        {pendingSettlements.totals.orders_count} Transaksi Menunggu • Bruto Rp{' '}
-                        {pendingSettlements.totals.gross_total.toLocaleString('id-ID')}
+                        {pendingSettlements.totals.orders_count} Transaksi Menunggu • Sisa Hak EO Rp{' '}
+                        {pendingSettlements.totals.eo_total.toLocaleString('id-ID')}
                       </span>
                     ) : (
                       <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -1143,7 +1143,7 @@ export default function WithdrawalManagementPage() {
                     )}
                   </div>
                   <p className="text-[11px] text-slate-500 font-medium">
-                    Transaksi baru otomatis ditahan (tidak menambah Saldo Siap Dicairkan EO) sampai Anda klik konfirmasi setelah uang dari DOKU benar-benar masuk ke rekening/ATM.
+                    Hanya menampilkan sisa dana bersih yang belum ditarik EO. Saldo baru masuk ke Saldo Siap Dicairkan EO setelah Anda konfirmasi dana masuk ATM.
                   </p>
                 </div>
 
@@ -1171,9 +1171,9 @@ export default function WithdrawalManagementPage() {
                         <th className="py-2 px-3 rounded-l-xl">Tanggal Transaksi</th>
                         <th className="py-2 px-3">Mitra EO</th>
                         <th className="py-2 px-3 text-center">Order / Tiket</th>
-                        <th className="py-2 px-3 text-right">Hak EO (Tiket + Pajak 5%)</th>
+                        <th className="py-2 px-3 text-right">Masuk Saldo EO (Bersih)</th>
                         <th className="py-2 px-3 text-right">Biaya Platform</th>
-                        <th className="py-2 px-3 text-right">Total Bruto DOKU</th>
+                        <th className="py-2 px-3 text-right">Total Sisa Bersih</th>
                         <th className="py-2 px-3 text-right rounded-r-xl">Aksi</th>
                       </tr>
                     </thead>
@@ -1194,8 +1194,16 @@ export default function WithdrawalManagementPage() {
                               Rp {batch.eo_total.toLocaleString('id-ID')}
                             </div>
                             <div className="text-[10px] font-semibold text-slate-500">
-                              Tiket Rp {batch.ticket_sales.toLocaleString('id-ID')} • Pajak Rp{' '}
-                              {batch.local_tax.toLocaleString('id-ID')}
+                              {[
+                                batch.ticket_sales > 0
+                                  ? `Tiket Rp ${batch.ticket_sales.toLocaleString('id-ID')}`
+                                  : null,
+                                batch.local_tax > 0
+                                  ? `Pajak 5% Rp ${batch.local_tax.toLocaleString('id-ID')}`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
                             </div>
                           </td>
                           <td className="py-2.5 px-3 text-right font-bold text-emerald-700">
@@ -3369,7 +3377,7 @@ export default function WithdrawalManagementPage() {
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600">
-                      <span>Total Bruto DOKU</span>
+                      <span>Total Sisa Bersih</span>
                       <span className="font-black text-slate-900">
                         Rp {confirmingSettlementTarget.batch.gross_total.toLocaleString('id-ID')}
                       </span>
@@ -3394,7 +3402,7 @@ export default function WithdrawalManagementPage() {
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600">
-                      <span>Total Bruto DOKU</span>
+                      <span>Total Sisa Bersih</span>
                       <span className="font-black text-slate-900">
                         Rp {pendingSettlements.totals.gross_total.toLocaleString('id-ID')}
                       </span>

@@ -1910,13 +1910,15 @@ export async function fetchScannerCheckIns(eventId: number | string): Promise<an
 
   try {
     const allItems: any[] = [];
+    const seenIds = new Set<string>();
     let currentPage = 1;
-    let lastPage = 1;
+    let lastPage: number | null = null;
+    const perPage = 100;
     const maxPages = 50;
 
-    while (currentPage <= lastPage && currentPage <= maxPages) {
+    while (currentPage <= maxPages) {
       const response = await fetch(
-        `${API_BASE_URL}/scanner/events/${eventId}/check-ins?per_page=100&page=${currentPage}`,
+        `${API_BASE_URL}/scanner/events/${eventId}/check-ins?per_page=${perPage}&page=${currentPage}`,
         {
           headers: getHeaders(token),
           cache: 'no-store',
@@ -1927,12 +1929,26 @@ export async function fetchScannerCheckIns(eventId: number | string): Promise<an
 
       const data = await response.json();
       const list = data?.data || data?.check_ins || (Array.isArray(data) ? data : []);
-      if (Array.isArray(list)) {
-        allItems.push(...list.map(mapItem));
+      if (!Array.isArray(list) || list.length === 0) break;
+
+      let addedThisPage = 0;
+      for (const raw of list) {
+        const mapped = mapItem(raw);
+        if (!seenIds.has(mapped.id)) {
+          seenIds.add(mapped.id);
+          allItems.push(mapped);
+          addedThisPage += 1;
+        }
       }
 
-      const metaLastPage = Number(data?.meta?.last_page || data?.last_page || 1);
-      lastPage = Number.isFinite(metaLastPage) && metaLastPage >= 1 ? metaLastPage : 1;
+      const metaLastPage = Number(data?.meta?.last_page || data?.last_page || 0);
+      if (Number.isFinite(metaLastPage) && metaLastPage >= 1) {
+        lastPage = metaLastPage;
+      }
+
+      if (lastPage !== null && currentPage >= lastPage) break;
+      if (lastPage === null && (list.length < perPage || addedThisPage === 0)) break;
+
       currentPage += 1;
     }
 

@@ -1881,44 +1881,62 @@ export async function fetchScannerCheckIns(eventId: number | string): Promise<an
   const token = getStoredToken();
   if (!token || !eventId) return [];
 
-  try {
-    const response = await fetch(`${API_BASE_URL}/scanner/events/${eventId}/check-ins`, {
-      headers: getHeaders(token),
-      cache: 'no-store',
-    });
+  const mapItem = (item: any) => {
+    const tkt = item.ticket || {};
+    const att = tkt.attendee || {};
+    const evt = item.event || tkt.event || {};
+    const typeObj = tkt.ticket_type || tkt.ticketType || {};
+    const userObj = item.checked_in_by || item.checked_in_by_user || item.scanner_user;
+    const checkedInUserId = item.checked_in_by_id || (typeof userObj === 'object' ? userObj?.id : userObj) || null;
+    const checkedInUserEmail = item.checked_in_by_email || (typeof userObj === 'object' ? userObj?.email : null) || null;
 
-    if (response.ok) {
+    return {
+      id: String(item.id || Date.now() + Math.random()),
+      code: item.ticket_code || tkt.ticket_code || tkt.qr_token || item.code || '',
+      holderName: item.attendee_name || att.full_name || tkt.holder_name || '',
+      buyerEmail: att.email || tkt.owner?.email || item.buyer_email || '',
+      typeName: item.ticket_type || typeObj.name || '',
+      eventName: evt.title || item.event_name || '',
+      status: 'valid',
+      timestamp: item.checked_in_at
+        ? new Date(item.checked_in_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        : new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      message: 'Check-In Valid (API Real-time)',
+      scanner_user: typeof userObj === 'object' ? userObj?.name || userObj?.email || '' : String(userObj || ''),
+      checked_in_by_id: checkedInUserId,
+      checked_in_by_email: checkedInUserEmail,
+    };
+  };
+
+  try {
+    const allItems: any[] = [];
+    let currentPage = 1;
+    let lastPage = 1;
+    const maxPages = 10;
+
+    while (currentPage <= lastPage && currentPage <= maxPages) {
+      const response = await fetch(
+        `${API_BASE_URL}/scanner/events/${eventId}/check-ins?per_page=100&page=${currentPage}`,
+        {
+          headers: getHeaders(token),
+          cache: 'no-store',
+        }
+      );
+
+      if (!response.ok) break;
+
       const data = await response.json();
       const list = data?.data || data?.check_ins || (Array.isArray(data) ? data : []);
       if (Array.isArray(list)) {
-        return list.map((item: any) => {
-          const tkt = item.ticket || {};
-          const att = tkt.attendee || {};
-          const evt = item.event || tkt.event || {};
-          const typeObj = tkt.ticket_type || tkt.ticketType || {};
-          const userObj = item.checked_in_by || item.checked_in_by_user || item.scanner_user;
-          const checkedInUserId = item.checked_in_by_id || (typeof userObj === 'object' ? userObj?.id : userObj) || null;
-          const checkedInUserEmail = item.checked_in_by_email || (typeof userObj === 'object' ? userObj?.email : null) || null;
-
-          return {
-            id: String(item.id || Date.now() + Math.random()),
-            code: item.ticket_code || tkt.ticket_code || tkt.qr_token || item.code || '',
-            holderName: item.attendee_name || att.full_name || tkt.holder_name || '',
-            buyerEmail: att.email || tkt.owner?.email || item.buyer_email || '',
-            typeName: item.ticket_type || typeObj.name || '',
-            eventName: evt.title || item.event_name || '',
-            status: 'valid',
-            timestamp: item.checked_in_at
-              ? new Date(item.checked_in_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-              : new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-            message: 'Check-In Valid (API Real-time)',
-            scanner_user: typeof userObj === 'object' ? userObj.name || userObj.email : String(userObj || ''),
-            checked_in_by_id: checkedInUserId,
-            checked_in_by_email: checkedInUserEmail,
-          };
-        });
+        allItems.push(...list.map(mapItem));
       }
+
+      const metaLastPage = Number(data?.meta?.last_page || data?.last_page || 1);
+      lastPage = Number.isFinite(metaLastPage) && metaLastPage >= 1 ? metaLastPage : 1;
+      currentPage += 1;
     }
+
+    return allItems;
   } catch (err) {
     console.warn('Failed to fetch real-time scanner check-ins from API:', err);
   }

@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
-import { fetchEoAdmins, EoAdminUser, fetchAuditLogs, fetchScannerCheckIns, fetchMyEvents, getStoredUser } from '@/lib/api';
+import { fetchEoAdmins, EoAdminUser, fetchScannerCheckIns, fetchMyEvents } from '@/lib/api';
 import { Skeleton } from '@/components/ui/Skeleton';
 import {
   UserCheck,
@@ -20,6 +20,7 @@ import {
   Copy,
   Check,
   UserPlus,
+  RefreshCw,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -37,146 +38,143 @@ interface ScanRecordItem {
 
 export default function ScannerReportsPage() {
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [scanners, setScanners] = useState<EoAdminUser[]>([]);
   const [activeScannerId, setActiveScannerId] = useState<number | string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
-  // Real Scan Logs grouped per Scanner Staff ID
-  const [scanLogsMap, setScanLogsMap] = useState<Record<string | number, ScanRecordItem[]>>({});
+  // Real Scan Logs grouped strictly per Scanner Staff ID
+  const [scanLogsMap, setScanLogsMap] = useState<Record<string, ScanRecordItem[]>>({});
 
-  useEffect(() => {
-    async function loadData() {
+  const loadData = useCallback(async (isManualRefresh = false) => {
+    if (isManualRefresh) {
+      setIsRefreshing(true);
+    } else {
       setIsLoading(true);
-      try {
-        const allStaff = (await fetchEoAdmins()) || [];
-        const staffList = allStaff.filter(
-          (s: any) => (s.role || "").toUpperCase() !== "POS" && (s.role || "").toUpperCase() !== "CASHIER" && (s.role || "").toUpperCase() !== "KASIR"
-        );
-
-        setScanners(staffList);
-        if (staffList.length > 0) {
-          setActiveScannerId(staffList[0].id);
-        } else {
-          setActiveScannerId('');
-          setScanLogsMap({});
-          setIsLoading(false);
-          return;
-        }
-
-        const realLogsMap: Record<string | number, ScanRecordItem[]> = {};
-
-        const currentUser = getStoredUser();
-        let auditLogs: any[] = [];
-        if (currentUser?.role === 'OWNER') {
-          const auditRes = await fetchAuditLogs();
-          auditLogs = auditRes?.logs || [];
-        }
-
-        // Fetch events created by EO to query all check-ins
-        let eoEvents: any[] = [];
-        try {
-          const evData = await fetchMyEvents();
-          eoEvents = evData?.events || [];
-        } catch {}
-
-        const candidateEventIds = new Set<number | string>();
-        eoEvents.forEach((ev: any) => {
-          if (ev.id) candidateEventIds.add(ev.id);
-        });
-
-        // Aggregate check-ins across all events
-        const allEventCheckIns: { event: any; checkIns: any[] }[] = [];
-        const allFlatLogs: ScanRecordItem[] = [];
-
-        for (const evId of Array.from(candidateEventIds)) {
-          try {
-            const checkIns = await fetchScannerCheckIns(evId);
-            if (checkIns && checkIns.length > 0) {
-              const matchedEv = eoEvents.find((e: any) => String(e.id) === String(evId)) || { id: evId, title: `Event #${evId}` };
-              allEventCheckIns.push({ event: matchedEv, checkIns });
-            }
-          } catch {}
-        }
-
-        // Load real API check-ins per staff
-        for (const staff of staffList) {
-          const matchedLogs: ScanRecordItem[] = [];
-          const staffEmailLower = (staff.email || '').toLowerCase();
-
-          allEventCheckIns.forEach(({ event, checkIns }) => {
-            checkIns.forEach((item: any) => {
-              const itemEmail = (item.checked_in_by_email || '').toLowerCase();
-              const itemId = String(item.checked_in_by_id || '');
-              const staffIdStr = String(staff.id || '');
-
-              const scannerUserStr = (item.scanner_user || '').toLowerCase();
-              const staffNameLower = (staff.name || '').toLowerCase();
-
-              const isUserMatch =
-                (itemEmail && staffEmailLower && itemEmail === staffEmailLower) ||
-                (itemId && staffIdStr && itemId === staffIdStr) ||
-                (scannerUserStr && staffEmailLower && scannerUserStr.includes(staffEmailLower)) ||
-                (scannerUserStr && staffNameLower && scannerUserStr.includes(staffNameLower)) ||
-                (!itemEmail && !itemId && !scannerUserStr) ||
-                staffList.length === 1;
-
-              if (isUserMatch) {
-                const rec: ScanRecordItem = {
-                  id: `api-checkin-${item.id}-${Math.random()}`,
-                  eventName: item.eventName || event.title || staff.event_title || 'Event Metix',
-                  buyerName: item.holderName || 'Pengunjung Gate',
-                  buyerEmail: item.buyerEmail || '-',
-                  ticketCode: item.code || '-',
-                  ticketType: item.typeName || 'Tiket Masuk',
-                  scannedAt: item.timestamp || '-',
-                  gateName: staff.name,
-                  status: 'valid',
-                };
-                matchedLogs.push(rec);
-                allFlatLogs.push(rec);
-              }
-            });
-          });
-
-          staff.scan_count = matchedLogs.length;
-          realLogsMap[staff.id] = matchedLogs;
-          realLogsMap[String(staff.id)] = matchedLogs;
-          if (typeof staff.id === 'number') {
-            realLogsMap[staff.id] = matchedLogs;
-          }
-        }
-
-        // Add fallback all-logs key if matchedLogs is 0 but allFlatLogs has items
-        if (allFlatLogs.length > 0) {
-          staffList.forEach((s) => {
-            if (!realLogsMap[s.id] || realLogsMap[s.id].length === 0) {
-              realLogsMap[s.id] = allFlatLogs;
-              realLogsMap[String(s.id)] = allFlatLogs;
-              s.scan_count = allFlatLogs.length;
-            }
-          });
-        }
-
-        setScanners([...staffList]);
-        setScanLogsMap(realLogsMap);
-      } catch (err) {
-        console.warn('Failed to load scanner reports data:', err);
-      } finally {
-        setIsLoading(false);
-      }
     }
 
-    loadData();
+    try {
+      const allStaff = (await fetchEoAdmins()) || [];
+      const staffList = allStaff.filter(
+        (s: any) =>
+          (s.role || '').toUpperCase() !== 'POS' &&
+          (s.role || '').toUpperCase() !== 'CASHIER' &&
+          (s.role || '').toUpperCase() !== 'KASIR'
+      );
+
+      if (staffList.length === 0) {
+        setScanners([]);
+        setActiveScannerId('');
+        setScanLogsMap({});
+        return;
+      }
+
+      setActiveScannerId((prev) => {
+        if (prev && staffList.some((s) => String(s.id) === String(prev))) {
+          return prev;
+        }
+        return staffList[0].id;
+      });
+
+      // Fetch events created by EO to query all check-ins
+      let eoEvents: any[] = [];
+      try {
+        const evData = await fetchMyEvents();
+        eoEvents = evData?.events || [];
+      } catch {}
+
+      const candidateEventIds = new Set<number | string>();
+      eoEvents.forEach((ev: any) => {
+        if (ev.id) candidateEventIds.add(ev.id);
+      });
+
+      // Aggregate check-ins across all events
+      const allEventCheckIns: { event: any; checkIns: any[] }[] = [];
+
+      for (const evId of Array.from(candidateEventIds)) {
+        try {
+          const checkIns = await fetchScannerCheckIns(evId);
+          if (checkIns && checkIns.length > 0) {
+            const matchedEv =
+              eoEvents.find((e: any) => String(e.id) === String(evId)) || { id: evId, title: `Event #${evId}` };
+            allEventCheckIns.push({ event: matchedEv, checkIns });
+          }
+        } catch {}
+      }
+
+      // Strictly group real API check-ins per individual staff (NO cross-staff fallback)
+      const realLogsMap: Record<string, ScanRecordItem[]> = {};
+
+      const updatedStaff = staffList.map((staff) => {
+        const matchedLogs: ScanRecordItem[] = [];
+        const staffIdStr = String(staff.id || '').trim();
+        const staffEmailLower = (staff.email || '').trim().toLowerCase();
+        const staffNameLower = (staff.name || '').trim().toLowerCase();
+
+        allEventCheckIns.forEach(({ event, checkIns }) => {
+          checkIns.forEach((item: any) => {
+            const itemId = item.checked_in_by_id !== null && item.checked_in_by_id !== undefined
+              ? String(item.checked_in_by_id).trim()
+              : '';
+            const itemEmail = (item.checked_in_by_email || '').trim().toLowerCase();
+            const scannerUserStr = (item.scanner_user || '').trim().toLowerCase();
+
+            let isUserMatch = false;
+            if (itemId && staffIdStr) {
+              isUserMatch = itemId === staffIdStr;
+            } else if (itemEmail && staffEmailLower) {
+              isUserMatch = itemEmail === staffEmailLower;
+            } else if (scannerUserStr) {
+              isUserMatch =
+                (Boolean(staffEmailLower) && scannerUserStr === staffEmailLower) ||
+                (Boolean(staffNameLower) && scannerUserStr === staffNameLower);
+            }
+
+            if (isUserMatch) {
+              matchedLogs.push({
+                id: `api-checkin-${event.id}-${item.id}-${staffIdStr}`,
+                eventName: item.eventName || event.title || staff.event_title || 'Event Metix',
+                buyerName: item.holderName || 'Pengunjung Gate',
+                buyerEmail: item.buyerEmail || '-',
+                ticketCode: item.code || '-',
+                ticketType: item.typeName || 'Tiket Masuk',
+                scannedAt: item.timestamp || '-',
+                gateName: staff.name,
+                status: 'valid',
+              });
+            }
+          });
+        });
+
+        realLogsMap[staffIdStr] = matchedLogs;
+        return {
+          ...staff,
+          scan_count: matchedLogs.length,
+        };
+      });
+
+      setScanners(updatedStaff);
+      setScanLogsMap(realLogsMap);
+    } catch (err) {
+      console.warn('Failed to load scanner reports data:', err);
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadData(false);
+  }, [loadData]);
 
   const activeStaff = useMemo(() => {
     return scanners.find((s) => String(s.id) === String(activeScannerId)) || scanners[0];
   }, [scanners, activeScannerId]);
 
   const activeLogs = useMemo(() => {
-    if (!activeScannerId) return [];
-    const logs = scanLogsMap[activeScannerId] || scanLogsMap[String(activeScannerId)] || scanLogsMap[Number(activeScannerId)] || Object.values(scanLogsMap)[0] || [];
+    if (!activeStaff) return [];
+    const logs = scanLogsMap[String(activeStaff.id)] || [];
 
     if (!searchQuery.trim()) return logs;
 
@@ -189,7 +187,7 @@ export default function ScannerReportsPage() {
         item.ticketCode.toLowerCase().includes(q) ||
         item.ticketType.toLowerCase().includes(q)
     );
-  }, [scanLogsMap, activeScannerId, searchQuery]);
+  }, [scanLogsMap, activeStaff, searchQuery]);
 
   const handleCopyCode = (code: string) => {
     navigator.clipboard.writeText(code);
@@ -230,8 +228,19 @@ export default function ScannerReportsPage() {
                 <ArrowLeft className="w-3 h-3" /> Kembali ke Dashboard
               </Link>
 
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-extrabold backdrop-blur-md">
-                <Activity className="w-3 h-3 animate-pulse text-emerald-400" /> Total {totalAllScans} E-Tiket Ter-scan
+              <div className="flex items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-extrabold backdrop-blur-md">
+                  <Activity className="w-3 h-3 animate-pulse text-emerald-400" /> Total {totalAllScans} E-Tiket Ter-scan
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadData(true)}
+                  disabled={isRefreshing}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-black text-white transition-all cursor-pointer disabled:opacity-50 backdrop-blur-md"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  {isRefreshing ? 'Memuat...' : 'Muat Ulang'}
+                </button>
               </div>
             </div>
 
@@ -452,7 +461,11 @@ export default function ScannerReportsPage() {
                         <td colSpan={6} className="py-12 text-center text-slate-400 font-medium bg-slate-50/50">
                           <div className="space-y-2">
                             <Ticket className="w-8 h-8 text-slate-300 mx-auto" />
-                            <p>Tidak ada riwayat scan tiket yang ditemukan untuk petugas ini.</p>
+                            <p className="text-xs font-bold text-slate-500">
+                              {searchQuery.trim()
+                                ? `Tidak ada tiket yang cocok dengan pencarian "${searchQuery}" untuk ${activeStaff?.name || 'petugas ini'}.`
+                                : `Belum ada tiket yang di-scan oleh ${activeStaff?.name || 'petugas ini'}.`}
+                            </p>
                           </div>
                         </td>
                       </tr>

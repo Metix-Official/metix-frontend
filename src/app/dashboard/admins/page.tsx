@@ -61,7 +61,7 @@ export default function EoAdminsPage() {
     email: '',
     password: '',
     phone: '',
-    scan_quota: '200',
+    scan_quota: '1000',
     event_id: '',
   });
   
@@ -106,7 +106,7 @@ export default function EoAdminsPage() {
       email: '',
       password: '',
       phone: '',
-      scan_quota: '200',
+      scan_quota: '1000',
       event_id: events[0]?.id ? String(events[0].id) : 'all',
     });
     setFormError(null);
@@ -125,7 +125,7 @@ export default function EoAdminsPage() {
       email: admin.email,
       password: '',
       phone: admin.phone || '',
-      scan_quota: admin.scan_quota !== null && admin.scan_quota !== undefined ? String(admin.scan_quota) : '200',
+      scan_quota: admin.scan_quota !== null && admin.scan_quota !== undefined ? String(admin.scan_quota) : '1000',
       event_id: selectedEventId,
     });
     setFormError(null);
@@ -153,7 +153,7 @@ export default function EoAdminsPage() {
 
     try {
       setIsSubmitting(true);
-      const quotaNum = formData.scan_quota ? parseInt(formData.scan_quota, 10) : 200;
+      const quotaNum = formData.scan_quota ? parseInt(formData.scan_quota, 10) : 1000;
       const selectedEvt = events.find((ev) => String(ev.id) === formData.event_id);
       const eventIdNum = formData.event_id && formData.event_id !== 'all' ? Number(formData.event_id) : null;
       const eventTitleStr = selectedEvt?.title || (formData.event_id === 'all' ? 'Semua Event (Global)' : undefined);
@@ -662,11 +662,11 @@ export default function EoAdminsPage() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Batas Kuota Scan Tiket (Default: 200)
+                  Batas Kuota Scan Tiket (Default: 1000)
                 </label>
                 <input
                   type="number"
-                  placeholder="Contoh: 200"
+                  placeholder="Contoh: 1000"
                   value={formData.scan_quota}
                   onChange={(e) => setFormData({ ...formData, scan_quota: e.target.value })}
                   className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-indigo-500 focus:outline-none transition-all font-mono font-bold"

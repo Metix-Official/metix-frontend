@@ -4576,102 +4576,28 @@ export async function updateEoAdmin(adminId: number, payload: CreateEoAdminPaylo
   const token = getStoredToken();
   if (!token) throw new Error('Silakan login terlebih dahulu (Unauthenticated).');
 
-  const jsonPayload = {
-    id: adminId,
-    user_id: adminId,
+  const jsonPayload: Record<string, any> = {
     name: payload.name,
     email: payload.email,
-    password: payload.password || undefined,
-    password_confirmation: payload.password || undefined,
     phone: payload.phone && !['-', '—', 'none', 'null'].includes(String(payload.phone).trim()) ? String(payload.phone).trim() : null,
-    role: 'scanner',
     scan_quota: payload.scan_quota !== undefined ? payload.scan_quota : 200,
-    quota: payload.scan_quota !== undefined ? payload.scan_quota : 200,
     event_id: payload.event_id || null,
-    event_ids: payload.event_id ? [payload.event_id] : [],
-    events: payload.event_id ? [payload.event_id] : [],
   };
-
-  let response: Response | null = null;
-
-  // 1. Try PUT /organizer/team/${adminId}
-  try {
-    const res = await fetch(`${API_BASE_URL}/organizer/team/${adminId}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getHeaders(token),
-      },
-      body: JSON.stringify(jsonPayload),
-    });
-    if (res.ok) response = res;
-    else response = res;
-  } catch { }
-
-  // 2. Try POST /organizer/events/${event_id}/scanners if event_id is supplied
-  if (!response || !response.ok) {
-    if (payload.event_id) {
-      try {
-        const res = await fetch(`${API_BASE_URL}/organizer/events/${payload.event_id}/scanners`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...getHeaders(token),
-          },
-          body: JSON.stringify(jsonPayload),
-        });
-        if (res.ok) response = res;
-      } catch { }
-    }
+  if (payload.password) {
+    jsonPayload.password = payload.password;
   }
 
-  // 2. Try PUT /organizer/scanners/${adminId}
-  if (!response || !response.ok) {
-    try {
-      const res = await fetch(`${API_BASE_URL}/organizer/scanners/${adminId}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getHeaders(token),
-        },
-        body: JSON.stringify(jsonPayload),
-      });
-      if (res.ok) response = res;
-    } catch { }
-  }
+  const response = await fetch(`${API_BASE_URL}/organizer/team/${adminId}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      ...getHeaders(token),
+    },
+    body: JSON.stringify(jsonPayload),
+  });
 
-  // 3. Try POST /organizer/scanners
-  if (!response || !response.ok) {
-    try {
-      const res = await fetch(`${API_BASE_URL}/organizer/scanners`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getHeaders(token),
-        },
-        body: JSON.stringify(jsonPayload),
-      });
-      if (res.ok) response = res;
-    } catch { }
-  }
-
-  // 4. Try POST /organizer/team (which acts as upsert or create/update)
-  if (!response || !response.ok) {
-    try {
-      const res = await fetch(`${API_BASE_URL}/organizer/team`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getHeaders(token),
-        },
-        body: JSON.stringify(jsonPayload),
-      });
-      if (res.ok) response = res;
-      else if (!response) response = res;
-    } catch { }
-  }
-
-  const data = response ? await response.json().catch(() => ({})) : {};
+  const data = await response.json().catch(() => ({}));
 
   if (!response || !response.ok) {
     const errorMsg =

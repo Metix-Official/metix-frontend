@@ -171,6 +171,9 @@ export default function EoAdminsPage() {
           event_id: eventIdNum,
           event_title: eventTitleStr,
         });
+        toast.success('Data Staff Berhasil Diperbarui!', {
+          description: `Perubahan akun ${formData.name.trim()} berhasil disimpan.`,
+        });
       } else {
         await createEoAdmin({
           name: formData.name.trim(),
@@ -181,8 +184,8 @@ export default function EoAdminsPage() {
           event_id: eventIdNum,
           event_title: eventTitleStr,
         });
-        toast.success(editingAdmin ? 'Data Staff Berhasil Diperbarui! 🎉' : 'Staff Scanner Berhasil Ditambahkan! 🎉', {
-          description: `Akun ${formData.name} kini terdaftar di database server.`,
+        toast.success('Staff Scanner Berhasil Ditambahkan!', {
+          description: `Akun ${formData.name.trim()} kini terdaftar di database server.`,
         });
       }
       setIsAddModalOpen(false);

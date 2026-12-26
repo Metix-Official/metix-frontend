@@ -1701,7 +1701,23 @@ export async function processCheckIn(payload: CheckInPayload): Promise<CheckInRe
   }
 
   const targetEventId = payload.event_id;
-  const deviceUuid = payload.device_uuid || 'WEB-SCANNER-01';
+  let defaultDeviceUuid = 'WEB-SCANNER-01';
+  if (typeof window !== 'undefined') {
+    try {
+      const storageKey = 'metix_scanner_device_uuid';
+      let storedUuid = localStorage.getItem(storageKey);
+      if (!storedUuid) {
+        const rand =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID().slice(0, 12).toUpperCase()
+            : `${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+        storedUuid = `WEB-SCANNER-${rand}`;
+        localStorage.setItem(storageKey, storedUuid);
+      }
+      defaultDeviceUuid = storedUuid;
+    } catch { }
+  }
+  const deviceUuid = payload.device_uuid || defaultDeviceUuid;
 
   if (!targetEventId) {
     return {

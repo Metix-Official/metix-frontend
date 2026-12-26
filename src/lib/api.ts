@@ -1912,7 +1912,7 @@ export async function fetchScannerCheckIns(eventId: number | string): Promise<an
     const allItems: any[] = [];
     let currentPage = 1;
     let lastPage = 1;
-    const maxPages = 10;
+    const maxPages = 50;
 
     while (currentPage <= lastPage && currentPage <= maxPages) {
       const response = await fetch(

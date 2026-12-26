@@ -21,6 +21,8 @@ import {
   Check,
   UserPlus,
   RefreshCw,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -43,6 +45,8 @@ export default function ScannerReportsPage() {
   const [activeScannerId, setActiveScannerId] = useState<number | string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [pageSize, setPageSize] = useState<'10' | '100' | 'all'>('10');
+  const [currentPage, setCurrentPage] = useState(1);
 
   // Real Scan Logs grouped strictly per Scanner Staff ID
   const [scanLogsMap, setScanLogsMap] = useState<Record<string, ScanRecordItem[]>>({});
@@ -188,6 +192,40 @@ export default function ScannerReportsPage() {
         item.ticketType.toLowerCase().includes(q)
     );
   }, [scanLogsMap, activeStaff, searchQuery]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeScannerId, searchQuery, pageSize]);
+
+  const totalItems = activeLogs.length;
+  const numericPageSize = pageSize === 'all' ? Math.max(1, totalItems) : Number(pageSize);
+  const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(totalItems / numericPageSize));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const paginatedLogs = useMemo(() => {
+    if (pageSize === 'all') return activeLogs;
+    const startIdx = (safePage - 1) * numericPageSize;
+    return activeLogs.slice(startIdx, startIdx + numericPageSize);
+  }, [activeLogs, pageSize, safePage, numericPageSize]);
+
+  const startItem = totalItems === 0 ? 0 : pageSize === 'all' ? 1 : (safePage - 1) * numericPageSize + 1;
+  const endItem = totalItems === 0 ? 0 : pageSize === 'all' ? totalItems : Math.min(safePage * numericPageSize, totalItems);
+
+  const visiblePageNumbers = useMemo(() => {
+    const pages: (number | '...')[] = [];
+    if (totalPages <= 7) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    if (safePage > 3) pages.push('...');
+    const from = Math.max(2, safePage - 1);
+    const to = Math.min(totalPages - 1, safePage + 1);
+    for (let i = from; i <= to; i++) pages.push(i);
+    if (safePage < totalPages - 2) pages.push('...');
+    pages.push(totalPages);
+    return pages;
+  }, [totalPages, safePage]);
 
   const handleCopyCode = (code: string) => {
     navigator.clipboard.writeText(code);
@@ -362,16 +400,31 @@ export default function ScannerReportsPage() {
                   </p>
                 </div>
 
-                {/* Search Input */}
-                <div className="relative min-w-[220px]">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari event, nama buyer, atau QR code..."
-                    className="w-full pl-9 pr-3.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 placeholder-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none transition-all shadow-2xs"
-                  />
+                {/* Search & Rows-Per-Page Controls */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
+                    <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">Tampilkan:</span>
+                    <select
+                      value={pageSize}
+                      onChange={(e) => setPageSize(e.target.value as '10' | '100' | 'all')}
+                      className="bg-transparent text-xs font-black text-slate-900 focus:outline-none cursor-pointer pr-1"
+                    >
+                      <option value="10">10</option>
+                      <option value="100">100</option>
+                      <option value="all">All</option>
+                    </select>
+                  </div>
+
+                  <div className="relative min-w-[220px] flex-1 sm:flex-initial">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cari event, nama buyer, atau QR code..."
+                      className="w-full pl-9 pr-3.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 placeholder-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none transition-all shadow-2xs"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -389,8 +442,8 @@ export default function ScannerReportsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
-                    {activeLogs.length > 0 ? (
-                      activeLogs.map((item) => (
+                    {paginatedLogs.length > 0 ? (
+                      paginatedLogs.map((item) => (
                         <tr key={item.id} className="hover:bg-blue-50/40 transition-colors">
                           {/* Nama Event (Truncated with ...) */}
                           <td className="py-2.5 px-3">
@@ -473,6 +526,60 @@ export default function ScannerReportsPage() {
                   </tbody>
                 </table>
               </div>
+
+              {/* Pagination Footer Bar */}
+              {totalItems > 0 && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                  <div className="text-[11px] font-bold text-slate-500">
+                    Menampilkan <span className="text-slate-900 font-black">{startItem}</span>–
+                    <span className="text-slate-900 font-black">{endItem}</span> dari{' '}
+                    <span className="text-slate-900 font-black">{totalItems}</span> tiket ter-scan
+                  </div>
+
+                  {pageSize !== 'all' && totalPages > 1 && (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        disabled={safePage <= 1}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-all"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" /> Prev
+                      </button>
+
+                      {visiblePageNumbers.map((pg, idx) =>
+                        pg === '...' ? (
+                          <span key={`ellipsis-${idx}`} className="px-1.5 text-xs font-bold text-slate-400">
+                            ...
+                          </span>
+                        ) : (
+                          <button
+                            key={pg}
+                            type="button"
+                            onClick={() => setCurrentPage(pg)}
+                            className={`min-w-[30px] h-[30px] px-2 rounded-lg text-xs font-black transition-all cursor-pointer border ${
+                              pg === safePage
+                                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {pg}
+                          </button>
+                        )
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        disabled={safePage >= totalPages}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-all"
+                      >
+                        Next <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </>
         )}
